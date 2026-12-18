@@ -17,12 +17,15 @@ public class ArchiveData
     public string? Stable {get;set;}
     public DateTimeOffset? LastScan {get;set;}
     public DateTimeOffset? LastSync {get;set;}
+    public int ReplayLimitMiB {get;set;}=256;
+    public bool AutoDownload {get;set;}=true;
 }
 public record Snapshot(int Id,DateTimeOffset Date,double Pp,int? GlobalRank,double Accuracy,int PlayCount);
 public sealed class Archive
 {
     public ArchiveData Data {get;private set;}
     public string Root {get;}
+    public ReplayCache Cache {get;}
     string Index => Path.Combine(Root,"index.json");
     string Maps => Path.Combine(Root,"charts");
     string Replays => Path.Combine(Root,"replays");
@@ -36,14 +39,36 @@ public sealed class Archive
         Directory.CreateDirectory(Maps); Directory.CreateDirectory(Replays);
         try { Data=File.Exists(Index) ? JsonSerializer.Deserialize<ArchiveData>(File.ReadAllBytes(Index),Util.Json)! : new(); }
         catch(JsonException){Data=JsonSerializer.Deserialize<ArchiveData>(File.ReadAllBytes(Index+".bak"),Util.Json)!;}
+        Cache=new ReplayCache(folder);
+        if(Data.ReplayLimitMiB is 0 or >=ReplayCache.MinMiB and <=ReplayCache.MaxMiB)
+            Cache.LimitMiB=Data.ReplayLimitMiB;
+        Cache.Trim();
+        Cache.Removed+=Detach;
         foreach(var (key,m) in Data.Maps){
-            var f=Path.Combine(Maps,key+".osu");if(HashValid(key)&&File.Exists(f))m.Path=f;
+            var f=Path.Combine(Maps,key+".osu");
+            if(HashValid(key))m.Path=File.Exists(f)?f:Cache.Find(key+".osu");
             m.Background=Data.Covers.GetValueOrDefault(key);
         }
         foreach(var (key,p) in Data.Plays) {
             if(p.Id>0)onlineIds[p.Id]=p;
-            var f=Path.Combine(Replays,key+".osr"); if(HashValid(key)&&File.Exists(f))p.Path=f;
+            var f=Path.Combine(Replays,key+".osr");
+            if(HashValid(key))p.Path=File.Exists(f)?f:Cache.Find(key+".osr");
         }
+    }
+    // Prior releases mixed downloads and imports. Only the new, separate cache is disposable.
+    bool CachedReplay(Play p)=>p.Path!=null && Path.GetDirectoryName(p.Path)!=Replays;
+    bool CachedChart(Map m)=>m.Path!=null && Path.GetDirectoryName(m.Path)!=Maps;
+    void Detach(string name){
+        var key=Path.GetFileNameWithoutExtension(name);
+        if(name.EndsWith(".osr") && Data.Plays.TryGetValue(key,out var p) && CachedReplay(p))p.Path=null;
+        if(name.EndsWith(".osu") && Data.Maps.TryGetValue(key,out var m) && CachedChart(m))m.Path=null;
+    }
+    public void ConfigureDownloads(int limit,bool auto){
+        Cache.LimitMiB=limit;
+        Data.ReplayLimitMiB=limit;
+        Data.AutoDownload=auto;
+        Save();
+        Cache.Trim();
     }
     public void Save() {
         var tmp=Index+".new";
@@ -62,7 +87,7 @@ public sealed class Archive
         return Changed(Data.Lazer,"client.realm")||Changed(Data.Stable,"scores.db");
     }
     public void Clear() {
-        Data=new();onlineIds.Clear();Save();Save();
+        Cache.Clear();Data=new();Cache.LimitMiB=Data.ReplayLimitMiB;onlineIds.Clear();Save();Save();
         foreach(var folder in new[]{Maps,Replays})
             foreach(var file in Directory.EnumerateFiles(folder))
                 if(HashValid(Path.GetFileNameWithoutExtension(file)) && Path.GetExtension(file) is ".osu" or ".osr")File.Delete(file);
@@ -84,7 +109,9 @@ public sealed class Archive
             if(m.Bpm<=0)m.Bpm=old.Bpm;
             if(m.Length<=0)m.Length=old.Length;
         }
-        m.Path=Path.Combine(Maps,hash+".osu"); Persist(m.Path,file);
+        var path=Path.Combine(Maps,hash+".osu");Persist(path,file);
+        if(old!=null && CachedChart(old))Cache.Remove(hash+".osu");
+        m.Path=path;
         m.Source=source;
         if(meta?.Background!=null)Data.Covers[hash]=meta.Background;
         m.Background=Data.Covers.GetValueOrDefault(hash);
@@ -111,9 +138,11 @@ public sealed class Archive
             }
             p=existing;
         }
-        if(bytes!=null && p.Path==null){
+        if(bytes!=null && (p.Path==null || CachedReplay(p))){
             var file=Path.Combine(Replays,key+".osr");
-            Persist(file,bytes);p.Path=file;p.Issue=null;
+            Persist(file,bytes);
+            if(CachedReplay(p))Cache.Remove(key+".osr");
+            p.Path=file;p.Issue=null;p.DownloadFailed=false;
         }
         p.Key=key;
         if(p.Id>0)onlineIds[p.Id]=p;
@@ -129,10 +158,16 @@ public sealed class Archive
     public Detail Analyze(Play p,bool detailed=true) {
         if(p.Path==null)throw new InvalidDataException("Add the replay file to inspect inputs.");
         if(!Data.Maps.TryGetValue(p.Hash,out var m) || m.Path==null)throw new InvalidDataException("Import the matching .osu file or map pack for this replay.");
-        var r=Replay.Parse(Util.Read(p.Path,16_777_216));
+        var r=detailed?ReadReplay(p)?.Replay:Replay.Parse(Util.Read(p.Path,16_777_216));
+        var file=detailed?ChartBytes(p.Hash):Util.Read(m.Path,8_388_608);
+        if(r==null || file==null)throw new InvalidDataException("Playback files unavailable. Download the replay again.");
         if(p.Source is "File" or "stable" && p.Great+p.Ok+p.Meh+p.Misses<m.Objects){p.Passed=false;p.Grade="F";}
-        var result=Measure.Run(p,Chart.Parse(Util.Read(m.Path,8_388_608)),r,detailed);
-        p.Analysis=result.Stats;p.Issue=null;return result;
+        var result=Measure.Run(p,Chart.Parse(file),r,detailed);
+        if(detailed){
+            if(CachedReplay(p))Cache.Touch(p.Key+".osr");
+            if(CachedChart(m))Cache.Touch(m.Hash+".osu");
+        }
+        p.Analysis=result.Stats;p.Issue=null;p.DownloadFailed=false;return result;
     }
     public void MeasurePending() {
         var todo=Data.Plays.Values.Where(p=>p.Path!=null && p.Analysis==null).ToList();
@@ -192,7 +227,7 @@ public sealed class Archive
                     Misses=stats.Int("miss"),Great=stats.Int("great"),Ok=stats.Int("ok"),Meh=stats.Int("meh"),Mods=mods,Rate=Util.Rate(mods,a.Get("modsRaw")),
                     Date=a.Get("date").GetDateTimeOffset(),Pp=a.Get("pp").ValueKind==JsonValueKind.Number?a.Num("pp"):null,Source="lazer"};
                 var added=Merge(p);
-                if(added.Path==null && Text(a,"replayPath") is { } f)Merge(added,Util.Read(f,16_777_216));
+                if((added.Path==null || CachedReplay(added)) && Text(a,"replayPath") is { } f)Merge(added,Util.Read(f,16_777_216));
             }catch{skipped++;}
         }
         if(skipped>0)Notices.Add($"Skipped {skipped} unavailable lazer files.");
@@ -205,7 +240,7 @@ public sealed class Archive
             try{
                 var bytes=Util.Read(entry.Path,8388608);
                 var hash=Util.Hash(bytes);
-                if(Data.Maps.GetValueOrDefault(hash) is {Path:not null} cached){
+                if(Data.Maps.GetValueOrDefault(hash) is {Path:not null} cached && !CachedChart(cached)){
                     if(stars.TryGetValue(hash,out var rating))cached.Stars=rating;
                     cached.Ranked??=eligible.GetValueOrDefault(hash);
                     if(cached.Background==null && entry.Background!=null)Data.Covers[hash]=cached.Background=entry.Background;
@@ -252,25 +287,51 @@ public sealed class Archive
                 Combo=a.Combo,Misses=a.Misses,Great=a.Great,Ok=a.Ok,Meh=a.Meh,Pp=a.Pp,Grade=a.Grade,Passed=a.Passed,
                 Mods=a.Mods,Rate=a.Rate,OnlineReplay=a.HasReplay,Custom=a.HasCustomMods,Perfect=a.PerfectCombo,Source="Online"});
     }
-    public async Task Fetch(Play p,OsuApi api){
-        if(p.Path==null) {
-            var bytes=await api.DownloadReplayAsync(p.Id);
-            var header=Replay.Parse(bytes,true).Score;
-            if(header.UserId>0 && header.UserId!=p.UserId)throw new InvalidDataException("Unexpected replay player.");
-            if(p.Hash!=header.Hash){
-                var old=Data.Maps[p.Hash];
-                var replacement=JsonSerializer.Deserialize<Map>(JsonSerializer.Serialize(old))!;
-                replacement.Hash=header.Hash;replacement.Patterns=[];replacement.Source="Online";
-                Data.Maps.TryAdd(header.Hash,replacement);p.Hash=header.Hash;
-            }
-            Merge(p,bytes);
+    public (byte[] Bytes,Replay Replay)? ReadReplay(Play p){
+        if(p.Path==null)return null;
+        if(!CachedReplay(p)){
+            var local=Util.Read(p.Path,16_777_216);
+            return (local,Replay.Parse(local));
         }
-        var m=Data.Maps.GetValueOrDefault(p.Hash);
-        if(m?.Path==null && m?.Id>0) {
-            var b=await api.DownloadMapAsync(m.Id);
-            if(Util.Hash(b)!=p.Hash)throw new InvalidDataException("osu! has another map revision. Import the matching .osu.");
-            AddMap(b,"Online");
+        if(Cache.Find(p.Key+".osr")==null){p.Path=null;return null;}
+        try{
+            var bytes=Util.Read(p.Path,16_777_216);
+            var decoded=Replay.Parse(bytes);
+            if(decoded.Score.Hash==p.Hash)return (bytes,decoded);
+        }catch(Exception e) when(e is IOException or InvalidDataException or FormatException or ArgumentException
+            or JsonException or InvalidOperationException or OverflowException){}
+        Cache.Remove(p.Key+".osr");return null;
+    }
+    public byte[]? ChartBytes(string hash){
+        if(!Data.Maps.TryGetValue(hash,out var m)||m.Path==null)return null;
+        if(!CachedChart(m))return Util.Read(m.Path,8_388_608);
+        if(Cache.Find(hash+".osu")==null){m.Path=null;return null;}
+        try{
+            var bytes=Util.Read(m.Path,8_388_608);
+            if(Util.Hash(bytes)==hash)return bytes;
+        }catch(Exception e) when(e is IOException or InvalidDataException){}
+        Cache.Remove(hash+".osu");return null;
+    }
+    // Analyze first, even with storage disabled. Only a verified pair can enter the cache.
+    public Detail AnalyzeDownload(Play p,Replay replay,byte[] bytes,byte[] chartBytes,bool detailed){
+        if(replay.Score.UserId>0 && replay.Score.UserId!=p.UserId)
+            throw new InvalidDataException("Unexpected replay player.");
+        var hash=replay.Score.Hash;
+        if(Util.Hash(chartBytes)!=hash)
+            throw new InvalidDataException("osu! has another map revision. Import the matching .osu.");
+        var chart=Chart.Parse(chartBytes);
+        var result=Measure.Run(p,chart,replay,detailed);
+        var original=Data.Maps[p.Hash];
+        if(!Data.Maps.TryGetValue(hash,out var m)){
+            m=chart.Info;m.Id=original.Id;m.SetId=original.SetId;m.Source="Online";
+            Data.Maps.Add(hash,m);
         }
-        Analyze(p,false);
+        p.Hash=hash;p.Analysis=result.Stats;p.Issue=null;p.DownloadFailed=false;
+        m.Patterns=chart.Info.Patterns;m.Objects=chart.Info.Objects;
+        if(m.Path==null)m.Path=Cache.Store(hash+".osu",chartBytes);
+        else if(CachedChart(m))Cache.Touch(hash+".osu");
+        if(p.Path==null)p.Path=Cache.Store(p.Key+".osr",bytes);
+        else if(CachedReplay(p))Cache.Touch(p.Key+".osr");
+        return result;
     }
 }

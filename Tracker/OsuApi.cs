@@ -62,8 +62,17 @@ internal sealed class SignInFailure(string category) : InvalidOperationException
     }
 }
 
+public interface IReplaySource
+{
+    bool Connected { get; }
+    Task<byte[]> DownloadReplayAsync(long scoreId, CancellationToken cancellation = default);
+    Task<byte[]> DownloadMapAsync(int mapId, CancellationToken cancellation = default);
+}
+
+public sealed class DownloadPaused(string message) : InvalidOperationException(message);
+
 /// <summary>One user per app instance. All network activity is initiated by the player.</summary>
-public sealed class OsuApi : IDisposable
+public sealed class OsuApi : IReplaySource, IDisposable
 {
     private const string Base = "https://osu.ppy.sh/";
     private const string Api = Base + "api/v2/";
@@ -75,6 +84,8 @@ public sealed class OsuApi : IDisposable
     private readonly string vault;
     private readonly HttpClient http;
     private readonly SemaphoreSlim gate = new(1);
+    private readonly SemaphoreSlim replayGate = new(1);
+    private DateTimeOffset nextReplay;
     private readonly Dictionary<string, (DateTimeOffset Until, byte[] Data)> cache = [];
     private readonly Queue<(string Search, string? Cursor, Dictionary<int, string> Hashes)> catalogPages = new();
     private DateTimeOffset nextRequest;
@@ -277,13 +288,13 @@ public sealed class OsuApi : IDisposable
                 Int(stats, "play_count"), history?.Select(x => x?.GetValue<int>() ?? 0).ToArray() ?? []);
             var root = Api + $"users/{id}/scores/";
             string query = $"?mode={name}&legacy_only=0&limit=100";
-            var recent = Scores(Parse(await GetAsync(root + "recent" + query + "&include_fails=1")), mode);
+            var recent = Scores(Parse(await GetAsync(root + "recent" + query + "&include_fails=1")), mode, userId:id);
             var first = Parse(await GetAsync(root + "best" + query));
-            var best = Scores(first, mode);
+            var best = Scores(first, mode, userId:id);
             // osu-web limits recent to 100 plays in 24 h and best to 200 distinct maps.
             if (first is JsonArray { Count: 100 })
             {
-                var next = Scores(Parse(await GetAsync(root + "best" + query + "&offset=100")), mode);
+                var next = Scores(Parse(await GetAsync(root + "best" + query + "&offset=100")), mode, userId:id);
                 best = best.Concat(next).DistinctBy(s => s.Id).ToArray();
             }
             return new OnlineData(profile, recent, best);
@@ -423,32 +434,44 @@ public sealed class OsuApi : IDisposable
         finally { gate.Release(); }
     }
 
-    public async Task<byte[]> DownloadReplayAsync(long scoreId)
+    public async Task<byte[]> DownloadReplayAsync(long scoreId, CancellationToken cancellation = default)
     {
         if (scoreId <= 0) throw new InvalidOperationException("Choose a score with an online replay.");
-        await gate.WaitAsync();
+        // osu-web has a separate scores_download throttle. Don't hold the profile/catalog gate while waiting.
+        await replayGate.WaitAsync(cancellation);
         try
         {
-            var data = await GetAsync(Api + $"scores/{scoreId}/download", 3600);
-            if (data.Length < 40 || data[0] > 3)
-                throw new InvalidOperationException("osu! did not return a replay file. Import your exported .osr instead.");
-            return data;
+            var wait = nextReplay - DateTimeOffset.UtcNow;
+            if (wait > TimeSpan.Zero) await Task.Delay(wait, cancellation);
+            await gate.WaitAsync(cancellation);
+            try
+            {
+                var data = await GetAsync(Api + $"scores/{scoreId}/download", 0, cancellation:cancellation);
+                if (data.Length < 40 || data[0] > 3)
+                    throw new InvalidOperationException("osu! did not return a replay file. Import your exported .osr instead.");
+                return data;
+            }
+            finally
+            {
+                nextReplay = DateTimeOffset.UtcNow.AddMilliseconds(6250);
+                gate.Release();
+            }
         }
-        finally { gate.Release(); }
+        finally { replayGate.Release(); }
     }
 
     // Best effort: only the public chart text. The full .osz API requires a lazer-only scope.
-    public async Task<byte[]> DownloadMapAsync(int mapId)
+    public async Task<byte[]> DownloadMapAsync(int mapId, CancellationToken cancellation = default)
     {
         if (mapId <= 0) throw new InvalidOperationException("Import the original .osu chart for this replay.");
-        await gate.WaitAsync();
-        try { return await GetChartAsync(mapId); }
+        await gate.WaitAsync(cancellation);
+        try { return await GetChartAsync(mapId, 0, cancellation); }
         finally { gate.Release(); }
     }
 
-    private async Task<byte[]> GetChartAsync(int mapId)
+    private async Task<byte[]> GetChartAsync(int mapId, int lifetime = 3600, CancellationToken cancellation = default)
     {
-        var data = await GetAsync(Base + $"osu/{mapId}", 3600, false);
+        var data = await GetAsync(Base + $"osu/{mapId}", lifetime, false, cancellation);
         if (data.Length > 8388608 || !Encoding.UTF8.GetString(data, 0, Math.Min(100, data.Length)).TrimStart('\uFEFF', ' ', '\r', '\n')
             .StartsWith("osu file format v", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("The chart is unavailable. Import the matching .osu file.");
@@ -456,7 +479,7 @@ public sealed class OsuApi : IDisposable
     }
 
     // The gate serializes refresh token rotation and coalesces repeated requests from multiple tabs.
-    private async Task<byte[]> GetAsync(string url, int lifetime = 90, bool authenticated = true)
+    private async Task<byte[]> GetAsync(string url, int lifetime = 90, bool authenticated = true, CancellationToken cancellation = default)
     {
         if (authenticated && session is null) throw new InvalidOperationException("Connect your osu! account first.");
         var now = DateTimeOffset.UtcNow;
@@ -466,11 +489,12 @@ public sealed class OsuApi : IDisposable
             if (authenticated && session is { } old && (attempt == 1 || old.Expiry <= now.AddMinutes(1)))
                 await ExchangeAsync(old.Id, old.Secret, old.Refresh, true);
             using var request = Request(HttpMethod.Get, url, authenticated ? session!.Access : null);
-            using var response = await SendAsync(request);
+            using var response = await SendAsync(request, cancellation:cancellation);
             if (authenticated && response.StatusCode == HttpStatusCode.Unauthorized && attempt == 0) continue;
             EnsureOk(response);
-            var data = await response.Content.ReadAsByteArrayAsync();
-            // Bound cached bytes. Drop older entries before retaining a large replay.
+            var data = await response.Content.ReadAsByteArrayAsync(cancellation);
+            // Downloaded replay pairs are managed only by ReplayCache.
+            if (lifetime == 0) return data;
             foreach (var key in cache.Where(p => p.Value.Until <= now).Select(p => p.Key).ToArray()) cache.Remove(key);
             long total = cache.Values.Sum(x => (long)x.Data.Length) + data.Length;
             while (cache.Count > 0 && (cache.Count >= 64 || total > 40 * 1024 * 1024))
@@ -494,16 +518,16 @@ public sealed class OsuApi : IDisposable
         return message;
     }
 
-    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, bool signingIn = false)
+    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, bool signingIn = false, CancellationToken cancellation = default)
     {
         var wait = nextRequest - DateTimeOffset.UtcNow;
         if (signingIn && wait > TimeSpan.FromSeconds(2)) throw new SignInFailure("unavailable");
-        if (wait > TimeSpan.FromSeconds(2)) throw new InvalidOperationException("osu! requested a cooldown. Try again later.");
-        if (wait > TimeSpan.Zero) await Task.Delay(wait);
+        if (wait > TimeSpan.FromSeconds(2)) throw new DownloadPaused("osu! requested a cooldown. Try again later.");
+        if (wait > TimeSpan.Zero) await Task.Delay(wait, cancellation);
         nextRequest = DateTimeOffset.UtcNow.AddMilliseconds(1050);
         try
         {
-            var response = await http.SendAsync(request);
+            var response = await http.SendAsync(request, cancellation);
             if (response.StatusCode == HttpStatusCode.TooManyRequests)
             {
                 var retry = response.Headers.RetryAfter;
@@ -513,20 +537,25 @@ public sealed class OsuApi : IDisposable
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
         {
+            cancellation.ThrowIfCancellationRequested();
             if (signingIn) throw new SignInFailure("network");
-            throw new InvalidOperationException("Could not reach osu! Check your connection or use local files.");
+            throw new DownloadPaused("Could not reach osu! Check your connection or use local files.");
         }
     }
 
     private static void EnsureOk(HttpResponseMessage response)
     {
         if (response.IsSuccessStatusCode) return;
+        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+            throw new DownloadPaused("osu! requested a cooldown. Try again later.");
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+            throw new DownloadPaused("Your osu! session needs authorization. Connect again.");
+        if ((int)response.StatusCode >= 500)
+            throw new DownloadPaused("osu! is unavailable. Try again later.");
         throw new InvalidOperationException(response.StatusCode switch
         {
-            HttpStatusCode.Unauthorized => "Your osu! session needs authorization. Connect again.",
             HttpStatusCode.Forbidden => "osu! denied access to this resource. You can still import local files.",
             HttpStatusCode.NotFound or HttpStatusCode.Gone => "Unavailable on osu! Import the corresponding local file instead.",
-            HttpStatusCode.TooManyRequests => "osu! requested a cooldown. Try again later.",
             _ => $"osu! returned HTTP {(int)response.StatusCode}. Try again later or use local files."
         });
     }
@@ -591,7 +620,7 @@ public sealed class OsuApi : IDisposable
     private static int Int(JsonNode? obj, string key) => obj?[key]?.GetValue<int>() ?? 0;
     private static bool Bool(JsonNode? obj, string key) => obj?[key]?.GetValue<bool>() == true;
 
-    public void Dispose() { http.Dispose(); gate.Dispose(); }
+    public void Dispose() { http.Dispose(); gate.Dispose(); replayGate.Dispose(); }
 
     // Native DPAPI (current user, no prompts). No plaintext fallback or bundled client secret.
     private static class DataProtection

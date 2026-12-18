@@ -1,0 +1,38 @@
+.replay-queue,.saved-review{margin:var(--gap) 0;padding:var(--pad);background:var(--panel);border-radius:var(--rad)}
+.replay-queue,.queue-actions,.storage-totals,.confirm-storage{flex-wrap:wrap;gap:12px 20px}
+.replay-queue h2,.storage-totals strong{font-size:var(--subtitle)}
+.queue-text{flex:1;min-width:min(290px,100%)}
+.queue-text p,.storage-totals span{font-size:var(--label);color:var(--sub);margin:4px 0 0}
+.queue-actions .more{padding:0 4px}
+.queue-text progress{display:block;width:100%;height:8px;margin-top:12px;accent-color:var(--lime)}
+.saved-review{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(290px,1fr);gap:32px}
+.saved-review .skills{margin-bottom:0}
+.restore-replay{border-top:1px solid var(--line);margin-top:20px}
+.restore-replay .caption{margin:16px 0}
+#cache-usage{margin:16px 0 0}
+#cache-usage meter{display:block;width:100%;height:16px;margin:6px 0}
+#cache-usage meter::-webkit-meter-bar{background:var(--line);border:0}
+#cache-usage meter::-webkit-meter-optimum-value{background:var(--teal)}
+#cache-usage .caption,#cache-hint{margin:6px 0 0}
+#replay-settings{margin:16px 0 0;gap:12px;padding-top:16px;border-top:1px solid var(--line)}
+#replay-settings .local-toggle{margin:0;font-size:var(--copy);font-weight:500}
+#replay-settings input[type=checkbox]{flex-shrink:0;margin:0;cursor:pointer}
+.storage-controls{gap:12px}
+#cache-limit{width:112px}
+.confirm-storage{justify-content:flex-end}
+.download-link{margin:-8px 0 12px;min-height:40px}
+@media(max-width:790px){
+ #download-status+#replay-filters+#results :is(th,td):is(:nth-child(2),:nth-child(4),:nth-child(5),:nth-child(9),:last-child){display:none}
+ .saved-review{grid-template-columns:minmax(0,1fr);gap:24px}
+ .queue-actions{flex-wrap:wrap-reverse;gap:8px 16px}
+ .storage-controls label{width:100%}
+}
+@media(max-width:520px){
+ #download-status+#replay-filters+#results :is(th,td):is(:nth-child(6),:nth-child(7)){display:none}
+ #download-status+#replay-filters+#results .clip{width:28vw}
+ #download-status+#replay-filters+#results .cover{display:none}
+ .queue-actions{width:100%;justify-content:space-between}
+ .queue-actions .btn{padding-inline:8px}
+ .storage-totals{gap:4px}
+ .storage-controls{gap:8px}
+}

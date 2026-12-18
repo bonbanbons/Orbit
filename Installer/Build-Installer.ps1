@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Package,
     [Parameter(Mandatory)][string]$Output,
-    [ValidatePattern('^\d{1,4}\.\d{1,4}\.\d{1,4}$')][string]$Version = '1.0.1',
+    [ValidatePattern('^\d{1,4}\.\d{1,4}\.\d{1,4}$')][string]$Version = '1.0.2',
     [string]$ToolsDir = (Join-Path $PSScriptRoot '..\publish\installer-tools')
 )
 $ErrorActionPreference = 'Stop'

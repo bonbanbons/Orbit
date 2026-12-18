@@ -50,6 +50,7 @@ public class Map
     public int Objects {get;set;}
     public string Source {get;set;}="";
     public bool HasCover => Background!=null;
+    public bool HasChart => Path!=null;
     public Dictionary<string,int> Patterns {get;set;}=[];
     [JsonIgnore] public string? Path, Background;
 }
@@ -76,6 +77,7 @@ public class Play
     public bool Custom {get;set;}
     public string Source {get;set;}="";
     public bool OnlineReplay {get;set;}
+    public bool DownloadFailed {get;set;}
     public bool HasFile => Path != null;
     public string? Issue {get;set;}
     public Summary? Analysis {get;set;}
@@ -136,7 +138,7 @@ public record Replay(Play Score, List<Frame> Frames)
                 if(size>0 && size<=r.BaseStream.Length-r.BaseStream.Position){
                     using var doc=JsonDocument.Parse(Unpack(r.ReadBytes(size),2_000_000));
                     var e=doc.RootElement;
-                    mods=e.Get("mods").Clone();
+                    if(e.Get("mods") is { ValueKind: JsonValueKind.Array } replayMods)mods=replayMods.Clone();
                     if(mods.ValueKind==JsonValueKind.Array)p.Mods=Util.Mods(mods);
                     if(e.Get("rank").ToString() is { Length:>0 and <=4 } grade && grade.All(char.IsAsciiLetter))p.Grade=grade;
                     if(long.TryParse(e.Get("online_id").ToString(),out var id) && id>0)p.Id=id;

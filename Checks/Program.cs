@@ -34,6 +34,10 @@ var osr = MakeReplay(chart.Info.Hash);
 var replay = Replay.Parse(osr);
 int passed = 0;
 
+Check("bounded replay and chart cache, eviction, locked files and import isolation", CacheChecks.Run);
+Check("download queue, analysis, account isolation, cleanup and playback", () =>
+    DownloadChecks.Run(chartBytes,osr,MakeReplay(chart.Info.Hash,"""{"user_id":17,"online_id":21}""")).GetAwaiter().GetResult());
+
 Check("stable replay, key transitions, judgement estimates and ten-second sections", () =>
 {
     Expect(chart.Info.Bpm == 120 && chart.Info.Cs == 4.5 && chart.Info.Objects == 5, "chart metadata");

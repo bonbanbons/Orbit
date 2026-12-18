@@ -8,7 +8,7 @@ const Gain = (()=>{
   const allowed=new Set(['NM','HD','HR','DT','NC','HT','EZ','FL','SD','PF','SO','NF','CL','TD']);
   const valid=p=>p.passed&&!assisted(p)&&!p.custom&&p.mods.every(m=>allowed.has(m));
   const own=(m)=>m?.id>0&&m.creator!=='Orbit';
-  const local=m=>m.objects>0&&/^[a-f0-9]{32}$/i.test(m.hash);
+  const local=m=>m.hasChart!==false&&m.objects>0&&/^[a-f0-9]{32}$/i.test(m.hash);
   const best=(scores,id,pp)=>{
     if(Number.isFinite(pp)&&pp>0&&pp>(scores.get(id)||0))scores.set(id,pp);
   };

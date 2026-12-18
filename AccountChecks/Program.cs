@@ -52,8 +52,12 @@ using (var api = new OsuApi(dir, cb, handler)) {
     var first = await api.CatalogAsync(0, "Jumps", "", "rating", words);
     Check(first is { Total: 90, Cursor: "abc-_123" });
     Check(first.Maps.Single() is { Id: 1993, Rating: 9.35, Favourites: 421, PlayCount: 4567, SearchTag: "skillset/jumps", Ranked: true });
+    // Replay downloads no longer populate the HTTP cache. Catalog requests still coalesce.
+    int beforeChart = handler.Calls;
     var catalogChart = await api.CatalogChartAsync(1993);
     Check(map.SequenceEqual(catalogChart));
+    var cachedChart = await api.CatalogChartAsync(1993);
+    Check(map.SequenceEqual(cachedChart) && handler.Calls==beforeChart+1);
     int before = handler.Calls;
     try { await api.CatalogAsync(0, "Streams", first.Cursor, "rating", words); throw new Exception(); }
     catch (InvalidOperationException) { }
@@ -70,7 +74,7 @@ using (var api = new OsuApi(dir, cb, handler)) {
     Check(!api.Connected && !File.Exists(Path.Combine(dir, "osu-oauth.dpapi")));
     try { await api.CatalogChartAsync(1993); throw new Exception(); }
     catch (InvalidOperationException) { }
-    Check(handler.Calls == 19);
+    Check(handler.Calls == 20);
 }
 Console.WriteLine("PASS ranked catalog filters, set ratings, cursors, chart checksums and session isolation");
 Console.WriteLine("PASS OAuth CSRF, token encryption, restart, refresh, stats, mods, cache, replay, map, disconnect");

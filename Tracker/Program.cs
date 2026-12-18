@@ -22,6 +22,7 @@ builder.WebHost.UseUrls(origin).ConfigureKestrel(k=>{k.AddServerHeader=false;k.L
 builder.Logging.ClearProviders();
 var app=builder.Build();
 var gate=new SemaphoreSlim(1);
+var downloads=new ReplayDownloads(archive,api,gate);
 var generating=new SemaphoreSlim(1);
 var assembly=Assembly.GetExecutingAssembly();
 var resources=assembly.GetManifestResourceNames().Where(s=>s.StartsWith("Orbit.Web.")).ToDictionary(x=>"/"+x["Orbit.Web.".Length..],x=>x);
@@ -35,14 +36,7 @@ async Task Sync(){
     D().History.Add(new(profile.Id,DateTimeOffset.UtcNow,profile.Pp,profile.GlobalRank,profile.Accuracy,profile.PlayCount));
     archive.AddScores(online.Recent.Concat(online.Best),profile);
     D().LastSync=DateTimeOffset.UtcNow;archive.Save();
-    var selected=D().Plays.Values.Where(p=>p.UserId==profile.Id && p.OnlineReplay && !p.HasFile && p.Issue==null).OrderByDescending(p=>p.Date).Take(3).ToList();
-    int i=0;
-    foreach(var score in selected){
-        archive.Progress=$"Analyzing public replay {++i} of {selected.Count}";
-        try {await archive.Fetch(score,api);}
-        catch(Exception ex){score.Issue=ex is InvalidOperationException or InvalidDataException?ex.Message:"Replay unavailable.";}
-    }
-    archive.Save();
+    downloads.Start(automatic:true);
 }
 app.Use(async (c,next)=>{
     var req=c.Request;
@@ -65,11 +59,18 @@ app.Use(async (c,next)=>{
 });
 app.MapGet("/api/changed",()=>new{changed=archive.HasUpdates()});
 app.MapGet("/api/status",()=>new{progress=archive.Progress});
+app.MapGet("/api/replay-status",async ()=>{
+    await gate.WaitAsync();
+    try{return downloads.Status();}finally{gate.Release();}
+});
 app.MapGet("/api/state",async ()=>{
     await gate.WaitAsync();
     try {
         var d=D();
+        var cache=archive.Cache.Info();
         return Results.Bytes(JsonSerializer.SerializeToUtf8Bytes(new{maps=d.Maps,plays=d.Plays.Values.OrderByDescending(p=>p.Date),d.LastSync,d.LastScan,d.Lazer,d.Stable,
+            replayCache=new{cache.UsedBytes,cache.FreeBytes,cache.ReplayCount,cache.ChartCount,cache.LimitMiB,cache.ReserveBytes,d.AutoDownload},
+            replayStatus=downloads.Status(),
             player=d.Player,history=d.History.Where(x=>x.Id==d.Player?.Id),connected=api.Connected,hosted=api.HostedAvailable,desktop=desktop!=null,callback,notices=archive.Notices},Util.Json),"application/json");
     }finally{gate.Release();}
 });
@@ -77,6 +78,8 @@ app.MapGet("/api/play/{key}",async (string key)=>{
     await gate.WaitAsync();
     try{return Results.Json(archive.Analyze(Find(key)));}finally{gate.Release();}
 });
+app.MapPost("/api/fetch",async (JsonElement body,HttpContext context)=>
+    Results.Json(await downloads.Fetch(body.Get("key").ToString(),true,context.RequestAborted)));
 app.MapGet("/api/catalog-chart/{id:int}",async (int id)=>
     Results.Bytes(await api.CatalogChartAsync(id),"application/octet-stream"));
 app.MapGet("/api/chart/{hash}",async (string hash)=>{
@@ -115,7 +118,8 @@ app.MapGet("/oauth/callback",async (HttpRequest req)=>{
         try {await api.CompleteLoginAsync(callbackState,req.Query["code"],req.Query["error"]);}
         catch(SignInFailure failure){return Finish(failure.Category);}
         catch{return Finish("error");}
-        try{await Sync();}catch{return Finish(api.Connected?"retry":"expired");}
+        downloads.Stop(true);D().Player=null;
+        try{archive.Save();await Sync();}catch{return Finish(api.Connected?"retry":"expired");}
         return Finish("connected");
     }finally{archive.Progress=null;gate.Release();}
 });
@@ -163,10 +167,10 @@ app.MapPost("/api/{action}",async (string action,JsonElement body)=>{
                 var opened=desktop?.LaunchLogin(url)??false;
                 return Results.Json(new{url,opened,desktop=desktop!=null});
             }
-            case "disconnect":await api.DisconnectAsync();D().Player=null;archive.Save();break;
+            case "disconnect":downloads.Stop(true);await api.DisconnectAsync();D().Player=null;archive.Save();break;
             case "clear":
                 if(body.Get("confirm").ToString()!="CLEAR")throw new InvalidOperationException("Type CLEAR to confirm.");
-                await api.DisconnectAsync();archive.Clear();break;
+                downloads.Stop(true);await api.DisconnectAsync();archive.Clear();break;
             case "scan":
             case "sync":
                 if(body.Get("lazer").ValueKind==JsonValueKind.String)D().Lazer=LocalRoot(body.Get("lazer").ToString());
@@ -174,11 +178,25 @@ app.MapPost("/api/{action}",async (string action,JsonElement body)=>{
                 await archive.Scan();
                 if(action=="sync"&&api.Connected)await Sync();
                 break;
-            case "fetch":{
-                var p=Find(body.Get("key").ToString());
-                if(!api.Connected || p.UserId!=D().Player?.Id || !p.OnlineReplay)throw new InvalidOperationException("Replay not available on the connected account.");
-                archive.Progress="Downloading replay from osu!";
-                try {await archive.Fetch(p,api);}finally{archive.Save();}
+            case "replay-start":downloads.Start();return Results.Json(downloads.Status());
+            case "replay-stop":downloads.Stop();return Results.Json(downloads.Status());
+            case "replay-settings":{
+                var limit=body.Get("limitMiB");
+                var auto=body.Get("autoDownload");
+                if(limit.ValueKind!=JsonValueKind.Number || !limit.TryGetInt32(out int size) ||
+                   size is not (0 or >=ReplayCache.MinMiB and <=ReplayCache.MaxMiB) ||
+                   auto.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    throw new InvalidDataException("Choose 0 or a whole number from 16 to 32,768 MiB.");
+                if(!auto.GetBoolean() && D().AutoDownload)downloads.Stop();
+                archive.ConfigureDownloads(size,auto.GetBoolean());
+                break;
+            }
+            case "replay-clear":{
+                if(body.Get("confirm").ToString()!="CLEAR CACHE")
+                    throw new InvalidDataException("Confirm clearing the replay cache.");
+                downloads.Stop();archive.Cache.Clear();archive.Save();
+                var left=archive.Cache.Info();
+                if(left.ReplayCount+left.ChartCount>0)throw new InvalidOperationException("Some cached files are in use. Close other apps and try again.");
                 break;
             }
             case "search":return Results.Json(await api.SearchAsync(body.Num("stars"),focus:body.Get("focus").ToString()));
@@ -189,7 +207,7 @@ app.MapPost("/api/{action}",async (string action,JsonElement body)=>{
                 var player=D().Player??throw new InvalidOperationException("Sync your account first.");
                 archive.Progress="Looking up your retained scores for this map";
                 var scores=await api.GetMapScoresAsync(body.Int("id"),player.Id);
-                archive.AddScores(scores,player);archive.Save();return Results.Json(new{count=scores.Length});
+                archive.AddScores(scores,player);archive.Save();downloads.Start(automatic:true);return Results.Json(new{count=scores.Length});
             }
             case "quit":app.Lifetime.StopApplication(); break;
             default:return Results.NotFound();
@@ -218,6 +236,9 @@ if(desktop!=null) {
     finally {app.Lifetime.StopApplication();}
 }
 await app.WaitForShutdownAsync();
+await gate.WaitAsync();
+try{downloads.Stop();}finally{gate.Release();}
+await downloads.Completion;
 }
 catch(Exception ex) when(!headless){
     DesktopSession.ReportStartupError(ex);

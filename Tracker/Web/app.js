@@ -50,12 +50,14 @@ function compute(){
  ({skills,focus}=priorities(range));mastery=assess(plays,db.maps);
  if(!skill)skill=focus.skill;
 }
-async function load(){db=await request('state');compute();render()}
+async function load(playback){db=await request('state');compute();render(playback)}
 function reset(){skillRequest++;catalogKey='';skillTerm='';skillMessage='';skillCursor=null;skillStars='auto';practiceGroup=null;search='';filter='all';viewLimit=25;detail=null;mapPage=0;mostPage=0;online=[];mode='suggested';drill=null;skill=focus.skill}
 function go(next){modal.close();reset();page=next;render();window.scrollTo(0,0);$('#content').focus({preventScroll:true})}
 function nav([id,label,icon]){return `<button type="button" aria-label="${label}" title="${label}" data-do="nav" data-val="${id}" ${page===id?'aria-current="page"':''}>${ico(icon,19)}<span>${label}</span></button>`}
-function render(){
+function render(playback){
  cancelAnimationFrame(animation);if(!db)return;
+ refreshOverview=false;
+ watchDownloads();
  const title=pages.find(p=>p[0]===page)[1];
  const user=users.find(x=>x[0]===person)?.[1].name||'Local';
  document.title=title+' — Orbit';
@@ -77,7 +79,7 @@ function render(){
    ${({overview,plays:replayLab,maps:beatmaps,pp:ppView,training,settings,guide})[page]()}
   </main>`;
  if(page==='overview'&&range.length)attachGraph();
- if(page==='plays'&&detail)openReplay(selected());
+ if(page==='plays'&&detail)openReplay(selected(),playback);
  if(page==='training')updateStudio();
  if(page==='pp')attachPP();
  if(page==='maps')loadSkillCatalog();
@@ -90,7 +92,7 @@ function empty(title,body,actions=''){return `<div class="empty"><div class="bad
 function playsTable(rows,short=false){
  if(!rows.length)return empty('No matching plays','Try a different search or filter.');
  return `<div class="tablebox"><table aria-label="${short?'Recent plays':'Play history'}"><thead><tr><th>Map</th><th>Grade</th><th>Accuracy</th>${short?'':'<th>Mods</th><th>Combo</th>'}<th>Misses</th>${short?'':'<th>pp</th><th>Replay</th>'}<th>Played</th><th aria-label="View"></th></tr></thead><tbody>
- ${rows.map(p=>{const m=model(p);return `<tr data-do="replay" data-val="${p.key}"><td><button type="button" class="plain">${song(m,esc(m.version)+(m.stars?'  '+fmt(m.stars,2)+' ★':''))}</button></td><td>${grade(p)}</td><td>${pct(p.accuracy)}</td>${short?'':'<td>'+esc(modText(p))+'</td><td>'+fmt(p.combo)+'×</td>'}<td>${p.misses}</td>${short?'':'<td>'+fmt(p.pp,1)+'</td><td>'+(p.analysis?'Analyzed':p.hasFile?'Saved':p.onlineReplay?'Online':'Score only')+'</td>'}<td title="${esc(full(p.date))}">${ago(p.date)}</td><td>${ico('chevron-right',15)}</td></tr>`}).join('')}</tbody></table></div>`;
+ ${rows.map(p=>{const m=model(p);return `<tr data-do="replay" data-val="${p.key}"><td><button type="button" class="plain">${song(m,esc(m.version)+(m.stars?'  '+fmt(m.stars,2)+' ★':''))}</button></td><td>${grade(p)}</td><td>${pct(p.accuracy)}</td>${short?'':'<td>'+esc(modText(p))+'</td><td>'+fmt(p.combo)+'×</td>'}<td>${p.misses}</td>${short?'':'<td>'+fmt(p.pp,1)+'</td><td>'+replayLabel(p)+'</td>'}<td title="${esc(full(p.date))}">${ago(p.date)}</td><td>${ico('chevron-right',15)}</td></tr>`}).join('')}</tbody></table></div>`;
 }
 function pathLine(values,w,h,pad=0,lo=values.reduce((a,b)=>Math.min(a,b),Infinity),hi=values.reduce((a,b)=>Math.max(a,b),-Infinity)){
  const pts=values.map((v,i)=>[values.length===1?w/2:i*w/(values.length-1),pad+(h-2*pad)*(hi===lo?.5:(hi-v)/(hi-lo))]);
@@ -116,7 +118,7 @@ function art(){
   </g>
   ${targets.map(([x,y,r],i)=>`<g transform="translate(${x} ${y})"><circle r="${r+3}" stroke="var(--white)" stroke-width="3" fill="none"/><circle r="${r}" fill="${i===1?'var(--lime)':'var(--deep)'}"/><text y="7" text-anchor="middle" font-size="21" font-weight="700" fill="${i===1?'var(--deep)':'var(--white)'}">${i+1}</text></g>`).join('')}</svg>`;
 }
-function skillList(items){return `<div class="skills">${items.map(s=>`<button type="button" data-do="skill" data-val="${s.skill}" title="Inspect ${s.skill}" class="${s.skill===focus.skill&&s.rate!=null?'priority':''}">${ico(icons[s.skill],17)}<span>${s.skill}</span><span class="bar"><i style="width:${s.rate||0}%"></i></span><b>${s.rate==null?'—':fmt(s.rate,1)+'%'}</b></button>`).join('')}</div>`}
+function skillList(items,priority=focus.skill){return `<div class="skills">${items.map(s=>`<button type="button" data-do="skill" data-val="${s.skill}" title="Inspect ${s.skill}" class="${s.skill===priority&&s.rate!=null?'priority':''}">${ico(icons[s.skill],17)}<span>${s.skill}</span><span class="bar"><i style="width:${s.rate||0}%"></i></span><b>${s.rate==null?'—':fmt(s.rate,1)+'%'}</b></button>`).join('')}</div>`}
 function practiceCard(studio=false){
  const name=studio?skill:focus.skill;
  const opportunities=focus.notes-focus.clean;
@@ -136,6 +138,7 @@ function overview(){
  const acc=range.map(p=>p.accuracy),miss=range.map(p=>p.misses),ur=range.map(p=>p.analysis?.ur).filter(x=>x!=null),combo=range.map(p=>p.combo);
  const count=range.filter(p=>measured(p)&&!assisted(p)).length;
  return `${account?profileStats():''}
+ ${account&&db.replayStatus?.running?btn('nav','Analyzing public replays. View progress','cloud-download','plain more download-link','data-val="plays"'):''}
  <div class="stats card">
   ${stat('Avg. accuracy',fmt(mean(acc),2),acc,'%')}
   ${stat('Avg. misses',fmt(mean(miss),1),miss)}
@@ -230,29 +233,30 @@ function attachGraph(){
 function searchField(placeholder){return `<label class="search">${ico('search',17)}<input type="search" id="search" aria-label="${placeholder}" value="${esc(search)}" placeholder="${placeholder}"></label>`}
 function replayLab(){
  const p=selected();
- if(!p)return `<div class="row spread filters">${searchField('Search songs, artists or difficulties')}${choices('filter','Filter plays',[['all','All plays'],['local','Analyzed'],['public','Public replays'],['pending','Score only'],['failed','Failed plays'],['practice','Orbit training']],filter)}</div><section class="card" id="results">${playResults()}</section>`;
+ if(!p)return `<div id="download-status">${replayActions()}</div><div id="replay-filters" class="row spread filters">${searchField('Search songs, artists or difficulties')}${choices('filter','Filter plays',[['all','All plays'],['local','Analyzed'],['public','Public replays'],['watch','Ready to watch'],['pending','Score only'],['failed','Failed plays'],['practice','Orbit training']],filter)}</div><section class="card" id="results">${playResults()}</section>`;
  const m=model(p);
  return `<div class="row spread filters">${btn('back','All replays','arrow-left','plain more')}<span>${esc(full(p.date))} · ${esc(p.source)}</span></div>
  <section class="card pad"><div class="row spread songhead">${song(m,esc(m.artist+' · '+m.version+' · '+modText(p)))}${grade(p)}</div>
- <div class="numbers">${[['Accuracy',pct(p.accuracy)],['Combo',fmt(p.combo)+'×'],['Misses',p.misses],['300 / 100 / 50',p.great+' / '+p.ok+' / '+p.meh],['Performance',fmt(p.pp,1)+(p.pp!=null?' pp':'')]].map(k=>'<div><small>'+k[0]+'</small><b>'+k[1]+'</b></div>').join('')}</div>
+ <div class="numbers">${[['Accuracy',pct(p.accuracy)],['Combo',fmt(p.combo)+'×'],['Misses',p.misses],['300 / 100 / 50',[p.great,p.ok,p.meh].map(n=>fmt(n)).join(' / ')],['Performance',fmt(p.pp,1)+(p.pp!=null?' pp':'')]].map(k=>'<div><small>'+k[0]+'</small><b>'+k[1]+'</b></div>').join('')}</div>
  </section>${repeatReview(plays,p)}<div id="replay-body">${p.analysis?'<p>Reading replay frames…</p>':pendingPlay(p)}</div>`;
 }
 function playResults(){
- const filtered=plays.filter(p=>matches(model(p))&&({all:true,local:!!p.analysis,public:p.onlineReplay,pending:!p.analysis,failed:!p.passed,practice:model(p).creator==='Orbit'})[filter]);
+ const filtered=plays.filter(p=>matches(model(p))&&({all:true,local:!!p.analysis,public:p.onlineReplay,watch:!!p.analysis&&canWatch(p),pending:!p.analysis,failed:!p.passed,practice:model(p).creator==='Orbit'})[filter]);
  return playsTable(filtered.slice(0,viewLimit))+more(filtered.length);
 }
 function pendingPlay(p){
- const online=db.connected&&p.onlineReplay&&account;
+ const online=canFetch(p);
  return empty(p.hasFile?'Score saved':'No local replay',esc(p.issue||(online?'This replay is available through your connected osu! account.':'Import the .osr and matching .osu or .osz to inspect the cursor and timing.')),`${online?btn('fetch',p.hasFile?'Get chart':'Get public replay','cloud-download','primary','data-val="'+p.key+'"'):''}${btn('import','Import files','upload','secondary')}`);
 }
-async function openReplay(p){
+async function openReplay(p,playback){
  if(!p?.analysis)return;
+ if(!playback&&!canWatch(p)){$('#replay-body').innerHTML=replaySummary(p);return}
  try{
- const data=await request('play/'+p.key);
+ const data=playback||await request('play/'+p.key);
  if(p.key!==detail||!$('#replay-body'))return;
  const {stats,hits,frames,radius}=data,at=stats.worst;
  const start=Math.max(0,hits[0].t-1200),end=hits.at(-1).t+500;
- const group=Object.entries(stats.bySkill).sort((a,b)=>(b[1].notes-b[1].clean)-(a[1].notes-a[1].clean))[0][0];
+ const group=replayFocus(p)?.skill||Object.entries(stats.bySkill).sort((a,b)=>(b[1].notes-b[1].clean)-(a[1].notes-a[1].clean))[0][0];
  const bias=stats.bias;
  const errors=hits.filter(h=>h.offset!=null);
  const bands=Array.from({length:31},()=>0);
@@ -269,7 +273,7 @@ async function openReplay(p){
  <p>${stats.matched} of ${stats.considered} targets matched. The 300 window is ±${fmt(stats.window,1)} ms.</p>
  <h2>Section to review</h2><p>${sec(at)} – ${sec(at+10000)} · ${stats.drops} estimated errors in the most difficult 10-second segment.</p>
  <p>${esc(advice[group])}</p>${btn('train','Train '+group.toLowerCase(),'crosshair','primary','data-val="'+group+'" data-play="'+p.key+'"')}</section></div>
- <section class="card pad"><h2>Pattern estimates</h2>${skillList(skillProfile([p]))}</section>`;
+ <section class="card pad"><h2>Pattern estimates</h2>${skillList(skillProfile([p]),group)}</section>`;
  const ctx=$('#field').getContext('2d'),slider=$('#scrub');
  const style=getComputedStyle(document.documentElement),token=name=>style.getPropertyValue('--'+name).trim();
  const palette=Object.fromEntries(['lime','danger','teal','ink','trail','white','body'].map(name=>[name,token(name)]));
@@ -303,7 +307,7 @@ async function openReplay(p){
  $('#play').onclick=()=>{if(playing)return pause();if(+slider.value>=end)slider.value=start;playing=true;prev=performance.now();$('#play').innerHTML=ico('pause');animation=requestAnimationFrame(frame)};
  $('[data-do="worst"]').onclick=()=>{slider.value=Math.max(start,at-900);draw()};
  slider.oninput=draw;slider.value=Math.max(start,at-900);draw();
- }catch(e){if($('#replay-body'))$('#replay-body').innerHTML='<p>'+esc(e.message)+'</p>'}
+ }catch(e){if(p.key===detail&&$('#replay-body'))$('#replay-body').innerHTML='<p class="note">'+esc(e.message)+'</p>'+replaySummary(p)}
 }
 function matches(m){return [m.title,m.artist,m.version,m.creator].join(' ').toLowerCase().includes(search.trim().toLowerCase())}
 function more(n){return n>viewLimit?'<div class="center row bottom">'+btn('more','Show more · '+fmt(n-viewLimit)+' left','chevron-down','secondary')+'</div>':''}
@@ -419,8 +423,9 @@ function settings(){
  `<p>Connect to see global and country rank, pp, recent attempts, best scores and public replays from stable and lazer.</p>
  ${db.hosted?btn('hosted','Connect osu!','link','primary'):'<p class="note">Online sign-in is unavailable in this build.</p>'}
  <p class="caption">Approve access on osu.ppy.sh. Orbit remembers your connection on this PC.</p>`}
- <p class="caption">Sync reads up to 100 plays from the last 24 hours and 200 top scores. Each sync tries up to three new public replays. Get individual replays in Replay lab or older scores in Beatmaps → Most played. osu! may have only some of your plays.</p>
+ <p class="caption">Sync checks up to 100 recent plays and 200 top scores. For older scores, open Beatmaps → Most played. Only replays osu! makes available can be downloaded.</p>
  </section>
+ ${replaySettings()}
  <section class="card pad"><h2>Game folders</h2><p><label class="local-toggle"><input type="checkbox" id="watch" ${localStorage.getItem('watch')==='1'?'checked':''}> Check for new local scores while Orbit is open</label></p><p>Orbit reads a copy of lazer’s database and scans stable’s Songs, Replays and Data/r. It does not change your game. Leave a field empty for automatic detection.</p>
  <form id="folders"><label>osu!lazer folder (contains client.realm)<input name="lazer" placeholder="Auto-detect" value="${esc(db.lazer)}"></label>
  <label>osu!stable game folder<input name="stable" placeholder="Auto-detect" value="${esc(db.stable)}"></label><button type="submit" class="btn secondary">${ico('folder-open',17)} Save and scan</button></form>
@@ -507,7 +512,12 @@ document.addEventListener('click',async e=>{
  switch(act){
  case 'retry':location.reload();break;
  case 'close':modal.close();break;
- case 'nav':go(val);break;
+ case 'nav':{
+   const storage=!!el.closest('#download-status')&&val==='settings';
+   go(val);
+   if(storage){$('#replay-storage')?.scrollIntoView({block:'center'});$('#cache-limit')?.focus({preventScroll:true})}
+   break;
+ }
  case 'profile':popup('Player profile',`<p>Choose whose scores to analyze. Orbit keeps each player’s results separate.</p>${users.length?choices('person','Player',users.map(([id,x])=>[id,x.name+' · '+fmt(x.count)+' plays']),person):''}<p>${btn('nav',db.connected?'Manage account':'Connect osu!','link','primary','data-val="settings"')}</p>`);break;
  case 'sync':case 'scan':await sync(act);break;
  case 'import':importDialog();break;
@@ -535,7 +545,16 @@ document.addEventListener('click',async e=>{
     const blob=await request('drill',{...drill,seed:Math.floor(Math.random()*2147483647)},true);
     const url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='Orbit - '+skill+' '+drill.bpm+' BPM.osz';a.click();setTimeout(()=>URL.revokeObjectURL(url),60000);notice('Practice pack ready. Open the .osz in osu! to play.')
  });break;
- case 'fetch':await run('Downloading replay…',async()=>{try{await request('fetch',{key:val})}finally{await load()}});break;
+ case 'fetch':await run('Downloading and analyzing replay…',async()=>{
+    const playback=await request('fetch',{key:val});
+    await load(playback);
+ });break;
+ case 'download-replays':case 'stop-replays':await controlDownloads(act==='download-replays');break;
+ case 'cache-clear':showClearCache();break;
+ case 'confirm-cache-clear':modal.close();await run('Clearing downloaded replay files…',async()=>{
+   try{await request('replay-clear',{confirm:'CLEAR CACHE'})}finally{await load()}
+   notice('Cache cleared. Scores and skill analysis kept.');
+ });break;
  case 'online':await onlineSearch();break;
  case 'mostnext':mostPage++;await onlineSearch();break;
  case 'mostprev':mostPage--;await onlineSearch();break;
@@ -561,6 +580,7 @@ document.addEventListener('click',async e=>{
 document.addEventListener('submit',async e=>{
  e.preventDefault();const form=Object.fromEntries(new FormData(e.target));modal.close();
  if(e.target.id==='folders')await sync('scan',form);
+ if(e.target.id==='replay-settings')await saveReplaySettings(form);
  if(e.target.id==='skill-search')await onlineSearch();
  if(e.target.id==='clear')await run('Removing local history…',async()=>{await request('clear',form);localStorage.removeItem('watch');person='';metric='Accuracy';await load();notice('Orbit history cleared.')});
 });

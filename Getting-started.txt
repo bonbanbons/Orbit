@@ -26,11 +26,18 @@ ORBIT   /   osu!standard training tracker for Windows x64
    the temporary link to a browser on this PC. No developer setup is needed
    for players. Only enter your osu! password on osu.ppy.sh.
 
-6. Sync data loads recent and top scores and tries up to three newly available
-   public replays. For older plays use Beatmaps > Most played > Get my maps,
+6. Sync data loads recent and top scores. Orbit downloads available replays
+   in the background while open. Check progress or stop in Replay lab.
+   For older plays use Beatmaps > Most played > Get my maps,
    select Get scores and open a play. The public service has limited history.
    Some replays are missing or have an older chart revision. Import the original
    chart if needed. Local scores, estimates and history persist between launches.
+
+   Settings > Replay downloads controls automatic downloads and storage. The
+   default cache is 256 MiB. Choose 16 to 32,768 MiB or 0 to keep only analysis.
+   Clear cache removes downloaded playback files and stops active downloads.
+   Scores, skill estimates, imported files and local game files are preserved.
+   Open a Summary in Replay lab to download and watch it again if available.
 
 7. Gain pp searches ranked maps across osu!, including uninstalled songs.
    Choose your accuracy, scoring and mods. Clear Target stars for all levels.

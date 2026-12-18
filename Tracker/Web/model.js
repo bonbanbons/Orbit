@@ -16,6 +16,7 @@ const median=a=>a.length?[...a].sort((a,b)=>a-b)[Math.floor(a.length/2)]:null;
 const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
 const measured=p=>p.analysis&&p.analysis.matched>=8;
 const assisted=p=>p.mods.some(x=>['AT','RX','AP','CN','TP'].includes(x));
+const practiceWeight=s=>(s.notes-s.clean+.4*s.lost)/(s.notes+60);
 const modText=p=>(p.mods.length?p.mods.join(' '):'NM')+(p.rate!==1?' '+Number(p.rate.toFixed(2))+'×':'');
 function skillProfile(plays){
     return skillNames.map(skill=>{
@@ -29,7 +30,7 @@ function skillProfile(plays){
         }
         sum.rate=sum.notes?sum.clean/sum.notes*100:null;
         // Avoid prioritizing a single incidental run over recurring errors.
-        sum.weight=sum.notes>=24 && sum.samples>=2 ? ((sum.notes-sum.clean)+sum.lost*.4)/(sum.notes+60):0;
+        sum.weight=sum.notes>=24 && sum.samples>=2 ? practiceWeight(sum):0;
         return sum;
     });
 }
