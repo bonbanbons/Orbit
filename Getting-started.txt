@@ -17,8 +17,10 @@ ORBIT   /   osu!standard training tracker for Windows x64
    Choose your player from the profile button if several people use this PC.
 
 3. In Overview, choose a time range and click a skill to compare it to your
-   history. In Replay lab, open a play to inspect the cursor and timing. The
-   reconstruction is an estimate. The result screen in osu! is authoritative.
+   history. Select the osu! pick or Orbit pick to find maps near that rating.
+   In Replay lab, open a play and choose a group under Movement & inputs.
+   Step through jumps, streams, missing taps and extra inputs. Loop a passage
+   or choose Train this pattern. The saved osu! result takes priority.
 
 4. Use Training studio to create a practice pack. Open the saved .osz
    with the client you use. Play Warmup, Focus and Push. They are unranked.
@@ -53,7 +55,12 @@ ORBIT   /   osu!standard training tracker for Windows x64
    Under Beatmaps choose Best rated to find community picks by skill.
    Replay practice highlights mistakes on local maps you already played.
 
-8. Close the window to exit. Uninstall through Windows Settings > Apps.
+8. Orbit 1.1.0 and newer check GitHub at launch and once per day. Close the
+   app to install a downloaded, verified update. Start it again to use the
+   new version. Settings > App updates lets you pause or check manually.
+   Run Orbit.exe as a regular user in a writable local folder.
+
+9. Close the window to exit. Uninstall through Windows Settings > Apps.
    Your data lives in %LOCALAPPDATA%\Orbit\profile. Disconnect removes the
    login. Clear history also deletes Orbit's library and pauses automatic sync.
    Your original game files stay in place.

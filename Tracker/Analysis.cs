@@ -82,6 +82,7 @@ public class Play
     public bool HasFile => Path != null;
     public string? Issue {get;set;}
     public Summary? Analysis {get;set;}
+    [JsonIgnore] public bool LegacyReplay {get;set;}
     [JsonIgnore] public string? Path;
 }
 public record struct Frame(double T,double X,double Y,int Keys);
@@ -122,7 +123,7 @@ public record Replay(Play Score, List<Frame> Frames)
         }
         if(r.ReadByte()!=0)throw new InvalidDataException("Orbit currently supports osu!standard only.");
         var v=r.ReadInt32();
-        var p=new Play{Hash=Str().ToLowerInvariant(),User=Str(),Source="File"};
+        var p=new Play{Hash=Str().ToLowerInvariant(),User=Str(),Source="File",LegacyReplay=v<30000001};
         Str();
         if(!System.Text.RegularExpressions.Regex.IsMatch(p.Hash,"^[a-f0-9]{32}$")) throw new InvalidDataException("Invalid beatmap checksum.");
         p.Great=r.ReadUInt16(); p.Ok=r.ReadUInt16(); p.Meh=r.ReadUInt16();
@@ -178,9 +179,17 @@ public record Replay(Play Score, List<Frame> Frames)
     }
 }
 
-public record Note(int T, int X, int Y, int Type, string Kind, double Gap, double Distance);
+public record SliderTiming(int Spans,double SpanMs,double TickMs);
+public record Note(int T, int X, int Y, int Type, string Kind, double Gap, double Distance)
+{
+    public SliderTiming? Slider {get;init;}
+    public (int X,int Y)? Tail {get;init;}
+    public int Run {get;init;}
+    public int RunIndex {get;init;}
+}
 public class Chart
 {
+    public double StackLeniency {get;private set;}
     public Map Info=new();
     public List<Note> Notes=[];
     public static Chart Parse(byte[] file,Map? info=null){
@@ -188,11 +197,15 @@ public class Chart
         var m=chart.Info;var notes=chart.Notes;
         var section=""; var tags=new Dictionary<string,string>();
         var tempi=new List<(int at,double bpm)>();
+        var timing=new List<(double at,double duration,bool inherited)>();
+        var sliders=new List<(int index,int spans,double length)>();
+        int version=14;
         var text=Encoding.UTF8.GetString(file);
         if(!text.Contains("osu file format"))throw new InvalidDataException("Not an osu! beatmap.");
         foreach(var part in text.AsSpan().EnumerateLines()){
-            var line=part.Trim();
+            var line=part.Trim().TrimStart('\uFEFF');
             if(line.IsEmpty || line.StartsWith("//")) continue;
+            if(line.StartsWith("osu file format v"))version=(int)Util.Num(line["osu file format v".Length..].ToString(),14);
             if(line[0]=='['){ section=line.ToString(); continue; }
             if(section=="[HitObjects]"){
                 var a=line.ToString().Split(',',6);
@@ -203,16 +216,37 @@ public class Chart
                 var prev=notes.LastOrDefault();
                 double gap=prev==null?0:t-prev.T;
                 double dist=prev==null || prev.Type!=1 ? 0 : Math.Sqrt(Math.Pow(x-prev.X,2)+Math.Pow(y-prev.Y,2));
-                notes.Add(new(t,x,y,(type&1)!=0?1:(type&2)!=0?2:8,"",gap,dist));
+                (int X,int Y)? tail=null;
+                if((type&2)!=0 && a.Length==6){
+                    var path=a[5].Split(',',4);
+                    if(path.Length>=3 && int.TryParse(path[1],out int spans) && spans is >=1 and <=2048 &&
+                       Util.Num(path[2]) is >0 and <=100000){
+                        sliders.Add((notes.Count,spans,Util.Num(path[2])));
+                        // Even spans return to the head. For a curved path the
+                        // last control point approximates its trimmed endpoint.
+                        if(spans%2==0)tail=(x,y);
+                        else{
+                            var point=path[0][(path[0].LastIndexOf('|')+1)..].Split(':',3);
+                            if(point.Length>=2 && int.TryParse(point[0],out int ex) && int.TryParse(point[1],out int ey)
+                               && ex is >=-4096 and <=4096 && ey is >=-4096 and <=4096)tail=(ex,ey);
+                        }
+                    }
+                }
+                notes.Add(new(t,x,y,(type&1)!=0?1:(type&2)!=0?2:8,"",gap,dist){Tail=tail});
             }else if(section=="[TimingPoints]"){
-                var a=line.ToString().Split(',',3);
-                if(a.Length>=2 && Util.Num(a[1]) is >10 and <6000)tempi.Add(((int)Util.Num(a[0]),60000/Util.Num(a[1])));
+                var a=line.ToString().Split(',',8);
+                if(a.Length<2)continue;
+                double at=Util.Num(a[0]),duration=Util.Num(a[1],double.NaN);
+                bool inherited=a.Length>6 ? a[6].Trim()=="0" : duration<0;
+                if(!inherited && duration is >10 and <6000)tempi.Add(((int)at,60000/duration));
+                if(inherited || duration is >10 and <6000)timing.Add((at,duration,inherited));
             }else if(section is "[General]" or "[Metadata]" or "[Difficulty]"){
                 var colon=line.IndexOf(':');if(colon>0)tags[line[..colon].Trim().ToString()]=line[(colon+1)..].Trim().ToString();
             }
         }
         string S(string k)=>tags.GetValueOrDefault(k,"");
         double N(string k,double fb=0)=>Util.Num(S(k),fb);
+        if(version>=6)chart.StackLeniency=Math.Clamp(N("StackLeniency",.7),0,1);
         if(N("Mode")!=0 || notes.Count==0)throw new InvalidDataException("Need an osu!standard chart with notes.");
         m.Title=S("Title");m.Artist=S("Artist");m.Version=S("Version");m.Creator=S("Creator");
         if(m.Id<=0)m.Id=(int)N("BeatmapID");
@@ -221,6 +255,29 @@ public class Chart
         m.Od=Math.Clamp(N("OverallDifficulty",5),0,10); m.Ar=Math.Clamp(N("ApproachRate",m.Od),0,10); m.Cs=Math.Clamp(N("CircleSize",5),0,10);
         if(m.Bpm<=0&&tempi.Count>0)m.Bpm=tempi.Select((x,i)=>(x.bpm,dur:(i+1<tempi.Count?tempi[i+1].at:notes[^1].T)-x.at)).MaxBy(x=>x.dur).bpm;
         if(m.Length<=0)m.Length=Math.Max(0,notes[^1].T-notes[0].T)/1000;
+        if(sliders.Count>0 && tempi.Count>0){
+            // Inherited timing points change slider velocity, but leave the beat clock intact.
+            // Pre-v8 maps adjust tick spacing inversely with velocity (OsuBeatmapConverter).
+            var controls=timing.OrderBy(p=>p.at).ThenBy(p=>p.inherited).ToArray();
+            double multiplier=Math.Clamp(N("SliderMultiplier",1.4),.4,3.6);
+            double tickRate=Math.Clamp(N("SliderTickRate",1),.5,8);
+            double beat=60000/tempi[0].bpm,velocity=1;
+            int next=0;
+            bool ticks=true;
+            foreach(var (index,spans,length) in sliders){
+                var note=notes[index];
+                while(next<controls.Length && controls[next].at<=note.T){
+                    var control=controls[next++];
+                    if(!control.inherited)beat=control.duration;
+                    ticks=!double.IsNaN(control.duration);
+                    velocity=control.duration<0 ? Math.Clamp(-100/control.duration,.1,10):1;
+                }
+                double span=length*beat/(100*multiplier*velocity);
+                double tick=ticks ? beat/tickRate/(version<8 ? velocity : 1) : 0;
+                if(span>=1 && span*spans<=360000)
+                    notes[index]=note with { Slider=new(spans,span,tick) };
+            }
+        }
         chart.Classify(1);
         m.Patterns=notes.Where(n=>n.Type!=8).GroupBy(n=>n.Kind).ToDictionary(g=>g.Key,g=>g.Count());
         return chart;
@@ -237,12 +294,14 @@ public class Chart
             if(j-i>=5)Array.Fill(run,j-i,i,j-i);
             i=j;
         }
-        double last=0;
+        double last=0;int runIndex=0;
         for(int i=0;i<Notes.Count;i++){
             var n=Notes[i];double gap=n.Gap/rate;
             string kind=n.Type==2?"Sliders":n.Distance>=155 && gap<=560?"Jumps":run[i]>=10?"Streams":run[i]>=5?"Bursts":
                 gap is >0 and <650 && last is >0 and <650 && Math.Abs(gap-last)>.35*Math.Max(gap,last) && Notes[i-1].Type==1?"Rhythm":"Timing";
-            Notes[i]=n with {Kind=kind}; last=gap;
+            if(run[i]==0)runIndex=0;
+            else runIndex=i==0 || runIndex==run[i-1] ? 1 : runIndex+1;
+            Notes[i]=n with {Kind=kind,Run=run[i],RunIndex=runIndex}; last=gap;
         }
     }
 }

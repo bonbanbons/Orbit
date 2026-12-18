@@ -7,7 +7,18 @@ using OggVorbisEncoder;
 
 namespace Orbit;
 
-public record Drill(string Skill, int Bpm, double Ar, double Od, double Cs, int Bars, int Seed, int Spacing, bool Pulse = false);
+public record Drill(string Skill, int Bpm, double Ar, double Od, double Cs, int Bars, int Seed,
+    int Spacing, bool Pulse = false, DrillPattern? Pattern = null);
+
+// A pattern contains only the shape to practice. Locations, raw frames and player
+// information are never needed to compose the music or construct a new chart.
+public record DrillPattern(int? Heading, int Turn, int Step, int Run, int Accent, int Prior, int Gap, int Hold)
+{
+    public bool ValidFor(string skill) => (Heading is null or >= 0 and < 360) && Turn is >= 0 and <= 180
+        && Step is >= 25 and <= 133 && Prior is >= 1 and <= 6 && Gap is >= 1 and <= 6
+        && (skill == "Rhythm" || Gap >= 2) && Hold is >= 2 and <= 12 && Accent >= 1 && Accent <= Run
+        && (skill == "Streams" ? Run is >= 10 and <= 25 : Run is >= 5 and <= 9);
+}
 
 public static class Training
 {
@@ -23,10 +34,13 @@ public static class Training
         if (drill.Skill is not ("Jumps" or "Sliders" or "Timing" or "Rhythm" or "Bursts" or "Streams")
             || drill.Bpm is < 70 or > 240 || drill.Ar is not (>= 1 and <= 10)
             || drill.Od is not (>= 1 and <= 10) || drill.Cs is not (>= 2 and <= 7)
-            || drill.Bars is not (8 or 16 or 24 or 32) || drill.Spacing is < 90 or > 280)
+            || drill.Bars is not (8 or 16 or 24 or 32) || drill.Spacing is < 90 or > 280
+            || drill.Pattern?.ValidFor(drill.Skill) == false)
             throw new ArgumentException("Choose a supported drill, tempo, duration and difficulty.", nameof(drill));
 
         var identity = FormattableString.Invariant($"{drill.Skill}/{drill.Bpm}/{drill.Ar}/{drill.Od}/{drill.Cs}/{drill.Bars}/{drill.Seed}/{drill.Spacing}/{drill.Pulse}");
+        if (drill.Pattern is { } pattern)
+            identity += FormattableString.Invariant($"/{pattern.Heading}/{pattern.Turn}/{pattern.Step}/{pattern.Run}/{pattern.Accent}/{pattern.Prior}/{pattern.Gap}/{pattern.Hold}");
         string code = Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(identity)))[..8];
         string title = $"{drill.Skill} {drill.Bpm} BPM - {code}";
         var accents = new int[16 * drill.Bars + 1];
@@ -121,13 +135,74 @@ public static class Training
         yield return 16 * d.Bars;
     }
 
+    // The same transition is revisited within each phrase, separated by resets.
+    // The Focus difficulty keeps the measured accent and run length. Other charts
+    // shorten or extend groups around it without moving the musical downbeat.
+    private static int[] PracticeSteps(Drill d, DrillPattern pattern, int level, HashSet<int> emphasis)
+    {
+        int period = d.Skill == "Streams" ? 32 : 16;
+        List<int> notes = [];
+        for (int t = 0; t < 16 * d.Bars; t += period)
+        {
+            bool rest = (t + period) % 64 == 0;
+            switch (d.Skill)
+            {
+                case "Bursts":
+                case "Streams":
+                    int length = Math.Clamp(pattern.Run + 2 * (level - 1),
+                        period == 32 ? 10 : 5, period == 32 ? 27 : 9);
+                    for (int i = 0; i < length; i++) notes.Add(t + i);
+                    emphasis.Add(t + Math.Min(length, pattern.Accent) - 1);
+                    if (!rest) notes.Add(t + period - 4);
+                    break;
+                case "Sliders":
+                    int interval = pattern.Hold <= 6 ? 8 : 16;
+                    for (int i = 0; i < 16; i += interval)
+                    {
+                        notes.Add(t + i);
+                        emphasis.Add(t + i);
+                        if (level > 0 && !rest && pattern.Hold + 4 <= interval)
+                            notes.Add(t + i + interval - 2);
+                    }
+                    break;
+                case "Rhythm":
+                    int a = pattern.Prior, b = pattern.Gap;
+                    // An explicit style choice supersedes the inferred subdivision.
+                    if (d.Pulse) (a, b) = a > b ? (4, 2) : (2, 4);
+                    else if (a is 2 or 4 && b is 2 or 4) (a, b) = (3, 1);
+                    notes.AddRange([t, t + a, t + a + b]);
+                    emphasis.Add(t + a + b);
+                    if (!rest && level >= 1 && a + b <= 6)
+                    {
+                        notes.AddRange([t + 8, t + 8 + a, t + 8 + a + b]);
+                        emphasis.Add(t + 8 + a + b);
+                    }
+                    else if (a + b <= 10) notes.Add(t + 12);
+                    if (level == 2 && !rest && notes[^1] <= t + 12) notes.Add(t + 14);
+                    break;
+                default:
+                    for (int i = 0; i <= 14; i += pattern.Gap)
+                    {
+                        if (i > pattern.Gap * 2 && (rest || level == 0)) break;
+                        notes.Add(t + i);
+                    }
+                    emphasis.Add(t + 2 * pattern.Gap);
+                    if (level == 2 && !rest && notes[^1] <= t + 12) notes.Add(t + 14);
+                    break;
+            }
+        }
+        notes.Add(16 * d.Bars);
+        return notes.ToArray();
+    }
+
     private static string Chart(Drill d, string title, int level, int[] accents)
     {
         int delta = level - 1;
         double ar = Math.Clamp(d.Ar + delta * .5, 1, 10);
         double od = Math.Clamp(d.Od + delta * .8, 1, 10);
         double cs = Math.Clamp(d.Cs + delta * .35, 2, 7);
-        int speed = 140 + delta * 20;
+        int speed = (d.Skill == "Sliders" && d.Pattern is { Hold: > 6 } ? 80 : 140) + delta * 20;
+        string bookmarks = string.Join(",", Enumerable.Range(0, d.Bars / 4).Select(i => Millis(i * 64, d.Bpm)));
         var builder = new StringBuilder();
         builder.Append(CultureInfo.InvariantCulture, $"""
             osu file format v14
@@ -140,6 +215,10 @@ public static class Training
             SampleSet: Soft
             StackLeniency: 0.3
             Mode: 0
+
+            [Editor]
+            Bookmarks: {bookmarks}
+            BeatDivisor: 4
 
             [Metadata]
             Title:{title}
@@ -174,7 +253,8 @@ public static class Training
         builder.AppendLine();
         var rng = new Random(d.Seed);
         var path = new PathPlanner(rng);
-        int[] steps = Steps(d, level).ToArray();
+        HashSet<int> emphasis = [];
+        int[] steps = d.Pattern is { } motif ? PracticeSteps(d, motif, level, emphasis) : Steps(d, level).ToArray();
         for (int index = 0; index < steps.Length; index++)
         {
             int t = steps[index], beat = t % 16, bar = t / 16;
@@ -184,12 +264,37 @@ public static class Training
             bool startsRun = !fast && index + 2 < steps.Length && steps[index + 2] == t + 2;
             bool combo = index == 0 || beat == 0 && !fast || startsRun;
             int type = (slider ? 2 : 1) | (combo ? 4 : 0);
-            int sound = beat == 0 ? 4 : beat % 8 == 4 ? 8 : 0;
+            int sound = emphasis.Contains(t) ? 8 : beat == 0 ? 4 : beat % 8 == 4 ? 8 : 0;
             int time = Millis(t, d.Bpm);
             float distance = d.Skill == "Jumps"
                 ? d.Spacing * (1 + delta * .18f) * (gap == 2 ? .94f : 1)
                 : (fast ? 32 : gap == 2 ? 68 : 97) * (1 + delta * .14f);
-            var p = path.Advance(distance, fast);
+            float? bearing = null, nextBearing = null, turn = null;
+            if (d.Pattern is { } pattern)
+            {
+                float scale = 1 + delta * .12f;
+                distance = d.Skill switch
+                {
+                    "Jumps" => d.Spacing * scale,
+                    "Streams" or "Bursts" when fast => pattern.Step * scale,
+                    "Streams" or "Bursts" => 98 * scale,
+                    _ => pattern.Step * scale
+                };
+                turn = pattern.Turn * MathF.PI / 180;
+                if (pattern.Heading is { } heading)
+                {
+                    float target = heading * MathF.PI / 180;
+                    if (emphasis.Contains(t) && !fast) bearing = target;
+                    else if (index + 1 < steps.Length && emphasis.Contains(steps[index + 1]) && !fast)
+                    {
+                        bearing = target + (bar % 2 == 0 ? turn : -turn);
+                        nextBearing = target;
+                    }
+                    else if (beat == 0 && d.Skill == "Jumps") bearing = target + MathF.PI;
+                }
+                if (level == 1 && emphasis.Contains(t)) accents[t] += 3;
+            }
+            var p = path.Advance(distance, fast, bearing, nextBearing, turn);
             accents[t] += level == 1 ? 2 : 1;
             builder.Append($"{(int)p.X},{(int)p.Y},{time},{type},{sound},");
             if (slider)
@@ -197,6 +302,11 @@ public static class Training
                 bool reverse = level > 0 && (bar + beat / 8) % 4 == 2;
                 bool longSpan = steps[index + 1] - t == 8 && !reverse && bar % 2 == 0;
                 int units = reverse ? 2 : longSpan ? 6 : 4;
+                if (d.Pattern is { } holds)
+                {
+                    reverse = level > 0 && holds.Hold >= 4 && holds.Hold % 2 == 0 && (bar + beat / 8) % 2 == 1;
+                    units = reverse ? holds.Hold / 2 : holds.Hold;
+                }
                 int length = speed * units / 4;
                 Vector2 end = path.Advance(length * .95f, false);
                 Vector2 v = end - p;
@@ -224,7 +334,7 @@ public static class Training
 
         public void Return(Vector2 point) => recent.Add(point);
 
-        public Vector2 Advance(float distance, bool flow)
+        public Vector2 Advance(float distance, bool flow, float? bearing = null, float? nextBearing = null, float? turnAngle = null)
         {
             Vector2 origin = recent[^1], best = origin;
             run = flow ? run + 1 : 0;
@@ -233,11 +343,11 @@ public static class Training
                 // Enter a run along a tangent with room to curve back towards the middle.
                 Vector2 inward = new Vector2(256, 192) - origin;
                 float turn = random.Next(2) == 0 ? 1 : -1;
-                curve = turn * (.22f + random.NextSingle() * .13f);
+                curve = turn * (turnAngle.HasValue ? Math.Clamp(turnAngle.Value, .15f, .55f) : .22f + random.NextSingle() * .13f);
                 heading = MathF.Atan2(inward.Y, inward.X) - turn * 1.05f;
             }
             if (run == 12 && random.Next(2) == 0) curve = -curve;
-            float preferred = heading + (flow ? curve : (float)(random.NextDouble() * 3.4 - 1.7));
+            float preferred = bearing ?? (heading + (flow ? curve : (float)(random.NextDouble() * 3.4 - 1.7)));
             float cost = float.MaxValue;
             for (int step = 0; step < 3 && best == origin; step++)
             {
@@ -248,6 +358,12 @@ public static class Training
                     var p = Vector2.Round(origin + distance * u);
                     if (p.X is < 48 or > 464 || p.Y is < 48 or > 336) continue;
                     float score = Math.Min(k, 48 - k);
+                    if (nextBearing is { } direction)
+                    {
+                        Vector2 next = new(MathF.Cos(direction), MathF.Sin(direction));
+                        Vector2 projected = Vector2.Abs(p + distance * next - new Vector2(256, 192));
+                        score += .2f * (Math.Max(0, projected.X - 208) + Math.Max(0, projected.Y - 144));
+                    }
                     if (flow)
                     {
                         float bend = angle + 2 * curve;

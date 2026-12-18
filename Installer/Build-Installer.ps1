@@ -3,7 +3,7 @@
 param(
     [Parameter(Mandatory)][string]$Package,
     [Parameter(Mandatory)][string]$Output,
-    [ValidatePattern('^\d{1,4}\.\d{1,4}\.\d{1,4}$')][string]$Version = '1.0.3',
+    [ValidatePattern('^\d{1,4}\.\d{1,4}\.\d{1,4}$')][string]$Version = '1.1.0',
     [string]$ToolsDir = (Join-Path $PSScriptRoot '..\publish\installer-tools')
 )
 $ErrorActionPreference = 'Stop'
@@ -77,9 +77,25 @@ if (-not ('OrbitBundleCheck' -as [type])) {
 using System;
 using System.IO;
 public static class OrbitBundleCheck {
-    public static void Verify(byte[] bundle, string path, int offset) {
+    public static void Verify(byte[] bundle, string path, bool icon = false) {
         byte[] input = File.ReadAllBytes(path);
-        int length = input.Length-offset;
+        if (!icon) {
+            VerifyData(bundle, path, input, 0, input.Length);
+            return;
+        }
+        // NSIS writes each image from the ICO directory as its own PE resource.
+        int count = BitConverter.ToUInt16(input, 4);
+        if (count == 0 || 6 + count * 16 > input.Length) throw new InvalidDataException("Invalid icon directory");
+        for (int i = 0; i < count; i++) {
+            int entry = 6 + i * 16;
+            int length = BitConverter.ToInt32(input, entry + 8);
+            int offset = BitConverter.ToInt32(input, entry + 12);
+            if (length <= 0 || offset < 6 + count * 16 || offset > input.Length - length)
+                throw new InvalidDataException("Invalid icon image");
+            VerifyData(bundle, path, input, offset, length);
+        }
+    }
+    private static void VerifyData(byte[] bundle, string path, byte[] input, int offset, int length) {
         int end = bundle.Length-length;
         for (int start=0; start<=end; start++) {
             if (bundle[start]!=input[offset]) continue;
@@ -93,8 +109,7 @@ public static class OrbitBundleCheck {
 '@
 }
 $bundle = [IO.File]::ReadAllBytes($outPath)
-foreach ($name in $files) { [OrbitBundleCheck]::Verify($bundle,(Join-Path $packageRoot $name),0) }
-# The icon is a single PNG in a 22-byte ICO envelope. Windows stores it as a PE resource.
-[OrbitBundleCheck]::Verify($bundle,$icon,22)
+foreach ($name in $files) { [OrbitBundleCheck]::Verify($bundle,(Join-Path $packageRoot $name)) }
+[OrbitBundleCheck]::Verify($bundle,$icon,$true)
 Write-Output "Verified Orbit installer icon and all $($files.Count) payload files."
 Get-FileHash -LiteralPath $outPath -Algorithm SHA256

@@ -31,14 +31,15 @@ using (var api = new OsuApi(dir, cb, handler)) {
     Check(data.Best.Length == 200 && data.Best[0] is { PerfectCombo: false, HasReplay: false, HasCustomMods: false, Rate: 1.5, Pp: 567.321, Misses: 3, Map: { Id: 1993, Mode: 0, Stars: 5.4 } });
     Check(data.Best[0] is { Id: 1, LegacyId: 4000000000L } && data.Best[199] is { Id: 200, LegacyId: 4000000199L });
     await api.SyncAsync();
-    Check(handler.Calls == 6);
+    Check(data.Profile.RecommendedDifficulty==4.321);
+    Check(handler.Calls == 7);
     var maps = await api.SearchAsync(5.1);
     Check(maps.Length == 1 && maps[0].Id == 1993);
     await api.SearchAsync(5.1);
-    Check(handler.Calls==7);
+    Check(handler.Calls==8);
     Check((await api.SearchAsync(5.1,focus:"Jumps")).Single().SearchTag == "skillset/jumps");
     Check((await api.SearchAsync(5.1,focus:"Sliders")).Single().SearchTag == null);
-    Check(handler.Calls==9);
+    Check(handler.Calls==10);
     var played = await api.GetMostPlayedAsync(333, 100);
     Check(played.Length == 2 && played[1].Mode == 3 && played[0].Mode == 0);
     var stored = await api.GetMapScoresAsync(1993, 333);
@@ -75,7 +76,7 @@ using (var api = new OsuApi(dir, cb, handler)) {
     Check(!api.Connected && !File.Exists(Path.Combine(dir, "osu-oauth.dpapi")));
     try { await api.CatalogChartAsync(1993); throw new Exception(); }
     catch (InvalidOperationException) { }
-    Check(handler.Calls == 20);
+    Check(handler.Calls == 21);
 }
 Console.WriteLine("PASS ranked catalog filters, set ratings, cursors, chart checksums and session isolation");
 Console.WriteLine("PASS OAuth CSRF, token encryption, restart, refresh, stats, mods, cache, replay, map, disconnect");
@@ -124,6 +125,10 @@ class Mock : HttpMessageHandler
             result.Content = new StringContent("""{"id":1993,"mode":"osu","difficulty_rating":5.4,"max_combo":500,"beatmapset":{"id":199,"title":"title"}}""");
         } else if (url.StartsWith("/api/v2/beatmapsets/search")) {
             var parameters = HttpUtility.ParseQueryString(uri.Query);
+            if(parameters["sort"]=="ranked_desc" && parameters["m"]=="0"){
+                result.Content=new StringContent("""{"recommended_difficulty":4.321,"beatmapsets":[]}""");
+                return result;
+            }
             if (parameters["sort"] == "rating_desc") {
                 if (parameters["s"] != "ranked" || parameters["m"] != "0" || parameters["q"] != "tag=\"skillset/jumps\" 音楽 stars 10")
                     throw new Exception("catalog filters");

@@ -34,6 +34,12 @@ var osr = MakeReplay(chart.Info.Hash);
 var replay = Replay.Parse(osr);
 int passed = 0;
 
+Check("replay coaching, judgement margins and combo risks",CoachingChecks.Run);
+Check("jump cursor paths, burst and stream timing",MotionChecks.Run);
+Check("overclicks, held inputs and key transitions",InputChecks.Run);
+Check("personalized pattern generation",TrainingChecks.Run);
+Check("signed updates and rollback",UpdateChecks.Run);
+
 Check("automatic discovery and independent folder selections",FolderChecks.Run);
 Check("incremental stable discovery and retry",StableChangeChecks.Run);
 Check("debounced changes to local scores, charts and replays",WatcherChecks.Run);

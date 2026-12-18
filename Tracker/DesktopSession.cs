@@ -81,8 +81,8 @@ public sealed class DesktopSession(string origin)
             <!doctype html><html lang="en"><meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <title>{{title}} · Orbit</title><style>
-            body{background:#101115;color:#f4f5fd;font:17px/1.55 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100dvh}
-            main{padding:2rem;max-width:26rem}b{color:#cbf880;font-size:1.3rem}h1{line-height:1.15;letter-spacing:-.04em}p{color:#c1c2cf}small{color:#aeb1c0}
+            body{background:#090910;color:#f8f6ff;font:17px/1.55 system-ui,sans-serif;margin:0;display:grid;place-items:center;min-height:100dvh}
+            main{padding:2rem;max-width:26rem}b{color:#f998ed;font-size:1.3rem}h1{line-height:1.15;letter-spacing:-.04em}p{color:#d8d3e7}small{color:#b8b1cc}
             </style><main><b>Orbit</b><h1>{{title}}</h1><p>{{body}}</p><small>You can close this browser tab.</small></main></html>
             """, "text/html; charset=utf-8");
     }
@@ -131,7 +131,7 @@ internal sealed partial class OrbitForm : Form
     private readonly string origin;
     private readonly string profile;
     private readonly string nonce;
-    private readonly WebView2 view = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(14, 15, 18) };
+    private readonly WebView2 view = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(9, 9, 16) };
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr handle, int attribute, ref int value, int size);

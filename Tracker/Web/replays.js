@@ -21,6 +21,7 @@ function replaySummary(p){
   <div><h2>Saved analysis</h2>
   <p>${fmt(stats.matched)} of ${fmt(stats.considered)} targets matched a press. ${stats.ur==null?'':'Unstable rate was '+fmt(stats.ur,1)+'.'}
   ${target?esc(advice[target.skill]):'This sample is too short for a reliable skill breakdown.'}</p>
+   ${target?skillEvidence(target):''}
   ${target?btn('train','Train '+target.skill.toLowerCase(),'crosshair','secondary','data-val="'+target.skill+'" data-play="'+p.key+'"'):''}
   <div class="restore-replay"><p class="caption">${canFetch(p)?'The playback files are no longer cached. Download them again while osu! still offers this replay.':'To watch the cursor, import the original replay and matching beatmap.'}</p>${review}</div>
   </div><div><h2>Pattern estimates</h2>${skillList(values,target?.skill)}</div>

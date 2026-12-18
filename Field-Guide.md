@@ -2,6 +2,20 @@
 
 **Choose one thing to improve, then test it on a different song.** A jump pattern you can hit from memory is a good start. Hitting unfamiliar jumps at similar spacing and speed gives stronger evidence that the skill is transferring.
 
+## Review a replay
+
+Open **Replay lab** and choose a play with a matching chart and replay. Select a group under **Movement & inputs** and use the arrows to step between objects. Enable **Loop this passage** and try 0.5× playback to inspect a movement.
+
+| Observation | How to read it |
+|---|---|
+| Great margin | In osu!standard, Great (300) is the highest [hit judgement](https://github.com/ppy/osu/blob/master/osu.Game.Rulesets.Osu/Scoring/OsuHitWindows.cs#L21-L38). Zero milliseconds is exact timing. If the window is ±31.5 ms, a tap 41 ms early needs to move 9.5 ms later to reach Great. A 100 or 50 on a circle keeps combo. |
+| Jump trace | The teal path follows recorded cursor samples between presses. Dashes connect target centers. Compare actual travel with the straight distance between taps. The first sample inside the next circle can help separate tapping before arrival from moving through the circle too soon. A curve alone is fine. |
+| Stream or burst | L and R show the two logical inputs, B means both, and a dash indicates no paired press. The highlighted note is selected. Compare the tap gap with the chart gap. On complete runs with enough matches, compare median timing near the start and end. Taps moving later can indicate slowing down. |
+| Extra or missing press | Orbit merges the mouse and keyboard flags that [osu! records together](https://osu.ppy.sh/wiki/en/Client/File_formats/osr_%28file_format%29). Check nearby unused presses around an assigned tap. Rapid means within 35 ms. A held key over a missed target may mean the previous key never came up. Alternating is optional. |
+| Possible break | Review the tap and aim together. A late or early tap outside all scoring windows, an off-target tap, a missing input or a release across a slider tick or reversal can interrupt combo. The replay alone cannot prove intent or reproduce every client judgement. |
+
+Choose **Train this pattern** to generate a new drill using the selected note’s spacing, direction, rhythm, run position or slider duration. If a jump arrived late, reduce the speed first. For an extra tap inside a run, count one press per circle through the accent. Try two no-mod clears of Focus at the displayed accuracy goal before Push.
+
 ## A practice session
 
 1. **Set a baseline.** Play a familiar difficulty once without restarting. Save the accuracy, misses and mod settings. For longer maps, also compare misses per minute of active play.

@@ -14,7 +14,8 @@ namespace Orbit;
 // Star rating, BPM, AR, OD, CS and duration are for the unmodified map.
 public sealed record OnlineData(OnlineProfile Profile, OnlineScore[] Recent, OnlineScore[] Best);
 public sealed record OnlineProfile(int Id, string Username, string Avatar, string Country,
-    double Pp, double Accuracy, int? GlobalRank, int? CountryRank, int PlayCount, int[] RankHistory);
+    double Pp, double Accuracy, int? GlobalRank, int? CountryRank, int PlayCount, int[] RankHistory,
+    double? RecommendedDifficulty=null);
 public sealed record OnlineScore(long Id, DateTimeOffset Date, OnlineMap Map, double Accuracy,
     int Combo, int Misses, int Great, int Ok, int Meh, double? Pp, string Grade, bool Passed,
     string[] Mods, bool HasReplay, double Rate, bool HasCustomMods, bool PerfectCombo = false, long LegacyId = 0);
@@ -301,6 +302,17 @@ public sealed class OsuApi : IAccountSource, IDisposable
             {
                 var next = Scores(Parse(await GetAsync(root + "best" + query + "&offset=100",cancellation:cancellation)), mode, userId:id);
                 best = best.Concat(next).DistinctBy(s => s.Id).ToArray();
+            }
+            // The authenticated listing supplies osu!'s recommendation for this mode.
+            // Don't make an optional rating lookup a dependency of score sync.
+            if(mode==0){
+                try{
+                    var listing=Parse(await GetAsync(Api+"beatmapsets/search?m=0&s=ranked&nsfw=false&sort=ranked_desc",
+                        1800,cancellation:cancellation));
+                    double rating=Num(listing,"recommended_difficulty");
+                    if(rating is >0 and <=30)profile=profile with { RecommendedDifficulty=rating };
+                }catch(Exception ex) when(!cancellation.IsCancellationRequested && ex is
+                    InvalidOperationException or HttpRequestException or JsonException or OperationCanceledException or FormatException or IOException){}
             }
             return new OnlineData(profile, recent, best);
         }

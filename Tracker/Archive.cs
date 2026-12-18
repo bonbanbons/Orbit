@@ -198,7 +198,10 @@ public sealed class Archive
         p.Analysis=result.Stats;p.Issue=null;p.DownloadFailed=false;return result;
     }
     public void MeasurePending() {
-        var todo=Data.Plays.Values.Where(p=>p.Path!=null && p.Analysis==null).ToList();
+        // Migrate old estimates only when both source files are still available.
+        // Keep a saved summary if the pair was evicted or cannot be reconstructed.
+        var todo=Data.Plays.Values.Where(p=>p.Path!=null && (p.Analysis==null ||
+            p.Analysis.Version<2 && Data.Maps.GetValueOrDefault(p.Hash)?.HasChart==true)).ToList();
         int done=0;
         Parallel.ForEach(todo,new ParallelOptions{MaxDegreeOfParallelism=Math.Min(5,Environment.ProcessorCount)},p=>{
             try { Analyze(p,false); }

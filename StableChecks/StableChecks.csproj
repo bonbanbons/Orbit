@@ -11,6 +11,8 @@
     <Compile Include="../Tracker/StableScores.cs" />
     <Compile Include="../Tracker/Analysis.cs" />
     <Compile Include="../Tracker/Measure.cs" />
+    <Compile Include="../Tracker/InputReview.cs" />
+    <Compile Include="../Tracker/Motion.cs" />
     <PackageReference Include="SharpCompress" Version="0.50.12" />
   </ItemGroup>
 </Project>

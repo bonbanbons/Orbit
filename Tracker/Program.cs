@@ -6,6 +6,7 @@ using System.Text.Json;
 using Orbit;
 
 CultureInfo.DefaultThreadCurrentCulture=CultureInfo.InvariantCulture;
+if(OrbitUpdates.TryApply(args))return;
 const string origin="http://127.0.0.1:39127";
 const string callback=origin+"/oauth/callback";
 var root=Environment.GetEnvironmentVariable("ORBIT_DATA")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Orbit","profile");
@@ -15,6 +16,7 @@ using var activate=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\Or
 if(!first){if(!headless)activate.Set();return;}
 var desktop=headless?null:new DesktopSession(origin);
 try {
+using var updates=new OrbitUpdates(desktop!=null);
 var archive=new Archive(root);
 using var api=new OsuApi(root,callback);
 var builder=WebApplication.CreateSlimBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory});
@@ -50,6 +52,15 @@ app.Use(async (c,next)=>{
     }
 });
 app.MapGet("/api/sync-status",()=>sync.Status);
+app.MapGet("/api/update-status",()=>updates.Status);
+app.MapPost("/api/update-check",()=>{updates.CheckNow();return Results.Json(updates.Status);});
+app.MapPost("/api/update-settings",(JsonElement body)=>{
+    var automatic=body.Get("automatic");
+    if(automatic.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+        throw new InvalidDataException("Choose whether to install updates automatically.");
+    updates.SetAutomatic(automatic.GetBoolean());
+    return Results.Json(updates.Status);
+});
 app.MapPost("/api/browse",async (JsonElement body,HttpContext context)=>{
     if(desktop==null)return Results.NotFound();
     var client=body.Get("client").ToString();
@@ -71,7 +82,7 @@ app.MapGet("/api/state",async ()=>{
         return Results.Bytes(JsonSerializer.SerializeToUtf8Bytes(new{maps=d.Maps,plays=d.Plays.Values.OrderByDescending(p=>p.Date),d.LastSync,d.LastScan,
             sync.Folders.Lazer,sync.Folders.Stable,d.AutoSync,d.LazerOverride,d.StableOverride,syncStatus=sync.Status,
             replayCache=new{cache.UsedBytes,cache.FreeBytes,cache.ReplayCount,cache.ChartCount,cache.LimitMiB,cache.ReserveBytes,d.AutoDownload},
-            replayStatus=downloads.Status(),
+            replayStatus=downloads.Status(),updates=updates.Status,
             player=d.Player,history=d.History.Where(x=>x.Id==d.Player?.Id),connected=api.Connected,hosted=api.HostedAvailable,desktop=desktop!=null,callback,notices=archive.Notices},Util.Json),"application/json");
     }finally{gate.Release();}
 });
@@ -235,6 +246,7 @@ app.MapGet("/{**asset}",(HttpRequest req)=>{
     return Results.Stream(assembly.GetManifestResourceStream(name)!,content);
 });
 await app.StartAsync();
+var updateLoop=updates.RunAsync(app.Lifetime.ApplicationStopping);
 var monitor=desktop!=null||args.Contains("--watch-local")
     ? sync.RunAsync(ready.Task,app.Lifetime.ApplicationStopping) : Task.CompletedTask;
 if(desktop!=null) {
@@ -248,6 +260,8 @@ await monitor;
 await gate.WaitAsync();
 try{downloads.Stop();}finally{gate.Release();}
 await downloads.Completion;
+await updateLoop;
+updates.InstallOnExit();
 }
 catch(Exception ex) when(!headless){
     DesktopSession.ReportStartupError(ex);
