@@ -70,3 +70,17 @@ assert.match(result.summary,/Train rhythm/);
 assert.match(result.settings,/analyzed in memory only/);
 assert.doesNotMatch(result.settings,/undefined|NaN/);
 console.log('PASS storage display, unavailable chart, skill summary and replay access by player');
+const folders=vm.runInContext(`
+  db={plays:[],autoSync:true,stable:'D:/Games/osu!',lazer:'C:/Library & Replays/osu',stableOverride:'D:/Games/osu!'};
+  const auto=settings();
+  db.autoSync=false;db.stable=null;
+  ({auto,paused:settings()});
+`,context);
+assert.match(folders.auto,/id="auto-sync" checked/);
+assert.match(folders.auto,/Library &amp; Replays/);
+assert.match(folders.auto,/data-do="unpin" data-val="stable"/);
+assert.doesNotMatch(folders.auto,/data-do="unpin" data-val="lazer"/);
+assert.equal(folders.auto.match(/data-do="browse"/g).length,2);
+assert.match(folders.paused,/Automatic sync is off/);
+assert.match(folders.paused,/Unavailable/);
+console.log('PASS automatic sync settings, escaping, per-client overrides and offline folders');

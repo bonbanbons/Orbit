@@ -34,6 +34,11 @@ var osr = MakeReplay(chart.Info.Hash);
 var replay = Replay.Parse(osr);
 int passed = 0;
 
+Check("automatic discovery and independent folder selections",FolderChecks.Run);
+Check("incremental stable discovery and retry",StableChangeChecks.Run);
+Check("debounced changes to local scores, charts and replays",WatcherChecks.Run);
+Check("automatic sync prioritizes local data, fills missing plays and respects pause",()=>
+    SyncChecks.Run(chartBytes,osr).GetAwaiter().GetResult());
 Check("bounded replay and chart cache, eviction, locked files and import isolation", CacheChecks.Run);
 Check("download queue, analysis, account isolation, cleanup and playback", () =>
     DownloadChecks.Run(chartBytes,osr,MakeReplay(chart.Info.Hash,"""{"user_id":17,"online_id":21}""")).GetAwaiter().GetResult());

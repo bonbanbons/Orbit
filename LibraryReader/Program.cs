@@ -149,6 +149,7 @@ sealed class Library(string root)
         {
             id = play.Value("ID").ToString(),
             onlineId = play.Number("OnlineID"),
+            legacyId = play.Number("LegacyOnlineID"),
             md5,
             mode,
             user = user.Text("Username"),

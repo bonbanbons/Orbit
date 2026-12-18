@@ -77,39 +77,70 @@ public static class StableReader
 
     static bool IsFile(string path, long limit)
     {
+        try { return Include(new FileInfo(path), limit); }
+        catch (Exception e) when (AccessError(e)) { return false; }
+    }
+
+    static bool Include(FileInfo file, long limit, Func<FileInfo, bool>? changed = null)
+    {
         try
         {
-            var f = new FileInfo(path);
-            return f.Exists && !f.Attributes.HasFlag(FileAttributes.ReparsePoint) && f.Length > 0 && f.Length <= limit;
+            return file.Exists && !file.Attributes.HasFlag(FileAttributes.ReparsePoint) &&
+                file.Length > 0 && file.Length <= limit && (changed == null || changed(file));
         }
         catch (Exception e) when (AccessError(e)) { return false; }
     }
 
-    static IEnumerable<string> Files(string folder, string pattern, int depth)
+    // Directory enumeration already supplies length and timestamps on Windows. Keep that
+    // metadata instead of opening every chart and replay again to check for changes.
+    static IEnumerable<FileInfo> Files(string folder, string pattern, int depth)
     {
-        if (!IsDirectory(folder)) return [];
+        if (!IsDirectory(folder)) yield break;
+        IEnumerator<FileInfo> files;
         try
         {
-            return Directory.GetFiles(folder, pattern, new EnumerationOptions
+            files = new DirectoryInfo(folder).EnumerateFiles(pattern, new EnumerationOptions
             {
                 RecurseSubdirectories = depth > 0,
                 MaxRecursionDepth = depth,
                 IgnoreInaccessible = true,
                 AttributesToSkip = FileAttributes.ReparsePoint
-            });
+            }).GetEnumerator();
         }
-        catch (Exception e) when (AccessError(e)) { return []; }
+        catch (Exception e) when (AccessError(e)) { yield break; }
+        using (files)
+        {
+            while (true)
+            {
+                try { if (!files.MoveNext()) yield break; }
+                catch (Exception e) when (AccessError(e)) { yield break; }
+                yield return files.Current;
+            }
+        }
     }
 
-    static string Songs(string root)
+    internal static string LocalRoot(string root)
+    {
+        if (!IsDirectory(root))
+            throw new DirectoryNotFoundException("Choose an osu!stable folder on a local drive without links or junctions.");
+        return Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+    }
+
+    public static string Songs(string root)
+    {
+        var folder = ResolveSongs(LocalRoot(root));
+        return IsDirectory(folder) ? folder : throw new DirectoryNotFoundException("No local osu!stable Songs folder found.");
+    }
+
+    static string ResolveSongs(string root)
     {
         string preferred = $"osu!.{Environment.UserName}.cfg";
-        foreach (string cfg in Files(root, "osu!.*.cfg", 0).OrderByDescending(f => Paths.Equals(Path.GetFileName(f), preferred)))
+        foreach (var cfg in Files(root, "osu!.*.cfg", 0).OrderByDescending(f => Paths.Equals(f.Name, preferred)))
         {
-            if (!IsFile(cfg, 2 * MiB)) continue;
+            if (!Include(cfg, 2 * MiB)) continue;
             try
             {
-                foreach (string line in File.ReadLines(cfg))
+                foreach (string line in File.ReadLines(cfg.FullName))
                 {
                     var parts = line.Split('=', 2);
                     if (parts.Length < 2 || !Paths.Equals(parts[0].Trim(), "BeatmapDirectory")) continue;
@@ -124,21 +155,27 @@ public static class StableReader
         return Path.Combine(root, "Songs");
     }
 
-    public static (List<(string Path, string? Background)> Maps, List<string> Replays) Scan(string root)
+    public static (List<(string Path, string? Background)> Maps, List<string> Replays) Scan(string root) =>
+        ScanLocal(LocalRoot(root), null, null, false);
+
+    internal static (List<(string Path, string? Background)> Maps, List<string> Replays) ScanLocal(
+        string root, Func<FileInfo, bool>? mapChanged, Func<FileInfo, bool>? replayChanged, bool replaysOnly)
     {
-        if (!IsDirectory(root))
-            throw new DirectoryNotFoundException("Choose an osu!stable folder on a local drive without links or junctions.");
-        root = Path.GetFullPath(root);
-        var songs = Songs(root);
-        if (!IsDirectory(songs) && !IsDirectory(Path.Combine(root, "Replays")) &&
-            !IsDirectory(Path.Combine(root, "Data", "r")) && !IsFile(Path.Combine(root,"scores.db"),512L*MiB))
-            throw new DirectoryNotFoundException("Choose the osu!stable folder containing Songs, Replays or Data/r.");
-        var maps = Files(songs, "*.osu", 3)
-            .Where(file => IsFile(file, 16 * MiB))
-            .Select(file => (file, Background(file))).ToList();
+        List<(string Path, string? Background)> maps = [];
+        if (!replaysOnly)
+        {
+            var songs = ResolveSongs(root);
+            if (!IsDirectory(songs) && !IsDirectory(Path.Combine(root, "Replays")) &&
+                !IsDirectory(Path.Combine(root, "Data", "r")) && !IsFile(Path.Combine(root,"scores.db"),512L*MiB))
+                throw new DirectoryNotFoundException("Choose the osu!stable folder containing Songs, Replays or Data/r.");
+            foreach (var file in Files(songs, "*.osu", 3))
+                if (Include(file, 16 * MiB, mapChanged))
+                    maps.Add((file.FullName, Background(file.FullName)));
+        }
         var replays = Files(Path.Combine(root, "Replays"), "*.osr", 3)
             .Concat(Files(Path.Combine(root, "Data", "r"), "*.osr", 3))
-            .Where(file => IsFile(file, 64 * MiB)).Distinct(Paths).ToList();
+            .Where(file => Include(file, 64 * MiB, replayChanged))
+            .Select(file => file.FullName).Distinct(Paths).ToList();
         return (maps, replays);
     }
 

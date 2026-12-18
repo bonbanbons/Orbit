@@ -23,21 +23,13 @@ builder.Logging.ClearProviders();
 var app=builder.Build();
 var gate=new SemaphoreSlim(1);
 var downloads=new ReplayDownloads(archive,api,gate);
+using var sync=new LibrarySync(archive,api,downloads,gate);
+var ready=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 var generating=new SemaphoreSlim(1);
 var assembly=Assembly.GetExecutingAssembly();
 var resources=assembly.GetManifestResourceNames().Where(s=>s.StartsWith("Orbit.Web.")).ToDictionary(x=>"/"+x["Orbit.Web.".Length..],x=>x);
 ArchiveData D()=>archive.Data;
 Play Find(string key)=>D().Plays.GetValueOrDefault(key)??throw new InvalidDataException("Play not found.");
-async Task Sync(){
-    archive.Progress="Syncing your osu! account";
-    var online=await api.SyncAsync();
-    var profile=D().Player=online.Profile;
-    D().History.RemoveAll(x=>x.Id==profile.Id&&x.Date.UtcDateTime.Date==DateTime.UtcNow.Date);
-    D().History.Add(new(profile.Id,DateTimeOffset.UtcNow,profile.Pp,profile.GlobalRank,profile.Accuracy,profile.PlayCount));
-    archive.AddScores(online.Recent.Concat(online.Best),profile);
-    D().LastSync=DateTimeOffset.UtcNow;archive.Save();
-    downloads.Start(automatic:true);
-}
 app.Use(async (c,next)=>{
     var req=c.Request;
     var headers=c.Response.Headers;
@@ -57,7 +49,14 @@ app.Use(async (c,next)=>{
         await c.Response.WriteAsJsonAsync(new{error});
     }
 });
-app.MapGet("/api/changed",()=>new{changed=archive.HasUpdates()});
+app.MapGet("/api/sync-status",()=>sync.Status);
+app.MapPost("/api/browse",async (JsonElement body,HttpContext context)=>{
+    if(desktop==null)return Results.NotFound();
+    var client=body.Get("client").ToString();
+    if(client is not ("lazer" or "stable"))throw new InvalidDataException("Choose an osu! client.");
+    var path=await desktop.ChooseFolderAsync(client=="lazer",context.RequestAborted);
+    return Results.Json(new{path});
+});
 app.MapGet("/api/status",()=>new{progress=archive.Progress});
 app.MapGet("/api/replay-status",async ()=>{
     await gate.WaitAsync();
@@ -68,7 +67,9 @@ app.MapGet("/api/state",async ()=>{
     try {
         var d=D();
         var cache=archive.Cache.Info();
-        return Results.Bytes(JsonSerializer.SerializeToUtf8Bytes(new{maps=d.Maps,plays=d.Plays.Values.OrderByDescending(p=>p.Date),d.LastSync,d.LastScan,d.Lazer,d.Stable,
+        ready.TrySetResult();
+        return Results.Bytes(JsonSerializer.SerializeToUtf8Bytes(new{maps=d.Maps,plays=d.Plays.Values.OrderByDescending(p=>p.Date),d.LastSync,d.LastScan,
+            sync.Folders.Lazer,sync.Folders.Stable,d.AutoSync,d.LazerOverride,d.StableOverride,syncStatus=sync.Status,
             replayCache=new{cache.UsedBytes,cache.FreeBytes,cache.ReplayCount,cache.ChartCount,cache.LimitMiB,cache.ReserveBytes,d.AutoDownload},
             replayStatus=downloads.Status(),
             player=d.Player,history=d.History.Where(x=>x.Id==d.Player?.Id),connected=api.Connected,hosted=api.HostedAvailable,desktop=desktop!=null,callback,notices=archive.Notices},Util.Json),"application/json");
@@ -118,8 +119,13 @@ app.MapGet("/oauth/callback",async (HttpRequest req)=>{
         try {await api.CompleteLoginAsync(callbackState,req.Query["code"],req.Query["error"]);}
         catch(SignInFailure failure){return Finish(failure.Category);}
         catch{return Finish("error");}
-        downloads.Stop(true);D().Player=null;
-        try{archive.Save();await Sync();}catch{return Finish(api.Connected?"retry":"expired");}
+        sync.Reset();downloads.Stop(true);D().Player=null;D().LastSync=null;
+        try{
+            archive.Save();
+            // The desktop monitor starts with a local pass. Avoid keeping an OAuth
+            // callback open while copying a potentially large game library.
+            if(!D().AutoSync || desktop==null)await sync.SyncNow(true);
+        }catch{return Finish(api.Connected?"retry":"expired");}
         return Finish("connected");
     }finally{archive.Progress=null;gate.Release();}
 });
@@ -167,19 +173,26 @@ app.MapPost("/api/{action}",async (string action,JsonElement body)=>{
                 var opened=desktop?.LaunchLogin(url)??false;
                 return Results.Json(new{url,opened,desktop=desktop!=null});
             }
-            case "disconnect":downloads.Stop(true);await api.DisconnectAsync();D().Player=null;archive.Save();break;
+            case "disconnect":sync.Reset();downloads.Stop(true);await api.DisconnectAsync();D().Player=null;archive.Save();break;
             case "clear":
                 if(body.Get("confirm").ToString()!="CLEAR")throw new InvalidOperationException("Type CLEAR to confirm.");
-                downloads.Stop(true);await api.DisconnectAsync();archive.Clear();break;
+                sync.Reset();downloads.Stop(true);await api.DisconnectAsync();archive.Clear();break;
+            case "auto-sync":
+                var enabled=body.Get("enabled");
+                if(enabled.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    throw new InvalidDataException("Choose whether to sync automatically.");
+                sync.SetAutomatic(enabled.GetBoolean());
+                break;
             case "scan":
             case "sync":
-                if(body.Get("lazer").ValueKind==JsonValueKind.String)D().Lazer=LocalRoot(body.Get("lazer").ToString());
-                if(body.Get("stable").ValueKind==JsonValueKind.String)D().Stable=LocalRoot(body.Get("stable").ToString());
-                await archive.Scan();
-                if(action=="sync"&&api.Connected)await Sync();
+            case "folders":
+                if(body.Get("lazer").ValueKind==JsonValueKind.String || body.Get("stable").ValueKind==JsonValueKind.String)
+                    sync.SetFolders(body.Get("lazer").ValueKind==JsonValueKind.String?body.Get("lazer").GetString():D().LazerOverride,
+                        body.Get("stable").ValueKind==JsonValueKind.String?body.Get("stable").GetString():D().StableOverride);
+                await sync.SyncNow(action=="sync",full:true);
                 break;
             case "replay-start":downloads.Start();return Results.Json(downloads.Status());
-            case "replay-stop":downloads.Stop();return Results.Json(downloads.Status());
+            case "replay-stop":downloads.Stop(pause:true);return Results.Json(downloads.Status());
             case "replay-settings":{
                 var limit=body.Get("limitMiB");
                 var auto=body.Get("autoDownload");
@@ -194,7 +207,7 @@ app.MapPost("/api/{action}",async (string action,JsonElement body)=>{
             case "replay-clear":{
                 if(body.Get("confirm").ToString()!="CLEAR CACHE")
                     throw new InvalidDataException("Confirm clearing the replay cache.");
-                downloads.Stop();archive.Cache.Clear();archive.Save();
+                downloads.Stop(pause:true);archive.Cache.Clear();archive.Save();
                 var left=archive.Cache.Info();
                 if(left.ReplayCount+left.ChartCount>0)throw new InvalidOperationException("Some cached files are in use. Close other apps and try again.");
                 break;
@@ -215,13 +228,6 @@ app.MapPost("/api/{action}",async (string action,JsonElement body)=>{
         return Results.Json(new{ok=true});
     }finally{archive.Progress=null;gate.Release();}
 });
-static string? LocalRoot(string input){
-    var path=input.Trim().Trim('"');
-    if(path=="")return null;
-    if(!Path.IsPathFullyQualified(path)||path.StartsWith('\\')||path.StartsWith('/')||!Directory.Exists(path))
-        throw new InvalidDataException("Enter an existing local folder with its drive letter.");
-    return Path.GetFullPath(path);
-}
 app.MapGet("/{**asset}",(HttpRequest req)=>{
     var path=req.Path=="/"?"/index.html":req.Path.Value!;
     if(!resources.TryGetValue(path,out var name))return Results.NotFound();
@@ -229,6 +235,8 @@ app.MapGet("/{**asset}",(HttpRequest req)=>{
     return Results.Stream(assembly.GetManifestResourceStream(name)!,content);
 });
 await app.StartAsync();
+var monitor=desktop!=null||args.Contains("--watch-local")
+    ? sync.RunAsync(ready.Task,app.Lifetime.ApplicationStopping) : Task.CompletedTask;
 if(desktop!=null) {
     Func<string>? connect = api.HostedAvailable && !api.Connected && !File.Exists(Path.Combine(root,"index.json"))
         ? api.BeginHostedLogin : null;
@@ -236,6 +244,7 @@ if(desktop!=null) {
     finally {app.Lifetime.StopApplication();}
 }
 await app.WaitForShutdownAsync();
+await monitor;
 await gate.WaitAsync();
 try{downloads.Stop();}finally{gate.Release();}
 await downloads.Completion;

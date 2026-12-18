@@ -61,6 +61,7 @@ public class Play
     public string User {get;set;}="";
     public long UserId {get;set;}
     public long Id {get;set;}
+    public long LegacyId {get;set;}
     public DateTimeOffset Date {get;set;}
     public double Accuracy {get;set;}
     public int Combo {get;set;}
@@ -86,6 +87,15 @@ public class Play
 public record struct Frame(double T,double X,double Y,int Keys);
 public record Replay(Play Score, List<Frame> Frames)
 {
+    // Both scores.db and .osr carry a legacy ID here, even for lazer.
+    // Only the separate online_id field identifies a modern API score.
+    internal static long ReadLegacyId(BinaryReader reader, int version) => version switch
+    {
+        >= 20140721 => Math.Max(0L, reader.ReadInt64()),
+        >= 20121008 => Math.Max(0, reader.ReadInt32()),
+        _ => 0
+    };
+
     static string Unpack(byte[] data, int max) {
         if(data.Length<13 || data[0]>=225 || BitConverter.ToUInt32(data,1)>32*1024*1024)
             throw new InvalidDataException("Invalid replay compression header.");
@@ -124,7 +134,7 @@ public record Replay(Play Score, List<Frame> Frames)
         var length=r.ReadInt32();
         if(length<=0 || length>r.BaseStream.Length-r.BaseStream.Position) throw new InvalidDataException("Replay frames missing.");
         byte[] packed=r.ReadBytes(length);
-        if(v>=30000001 && r.BaseStream.Length-r.BaseStream.Position>=8) p.Id=Math.Max(0,r.ReadInt64());
+        if(r.BaseStream.Position<r.BaseStream.Length) p.LegacyId=ReadLegacyId(r,v);
         int total=p.Great+p.Ok+p.Meh+p.Misses;
         double ratio=(double)p.Great/Math.Max(1,total);
         p.Grade=ratio==1 ? "SS" : ratio>.9 && p.Misses==0 && p.Meh<=total*.01 ? "S" : ratio>.9 || ratio>.8 && p.Misses==0 ? "A" : ratio>.8 || ratio>.7 && p.Misses==0 ? "B" : ratio>.6 ? "C" : "D";
@@ -132,7 +142,6 @@ public record Replay(Play Score, List<Frame> Frames)
         int points=p.Great*300+p.Ok*100+p.Meh*50,max=total*300;
         JsonElement mods=default;
         if(v>=30000001) {
-            if((bits&(1<<23))!=0)r.ReadDouble();
             if(r.BaseStream.Position+4<=r.BaseStream.Length) {
                 var size=r.ReadInt32();
                 if(size>0 && size<=r.BaseStream.Length-r.BaseStream.Position){

@@ -67,15 +67,15 @@ function render(playback){
   <div id="destinations">
   <nav aria-label="Main">${pages.slice(0,5).map(nav).join('')}</nav>
   <div class="railfoot">
-  ${db.hosted&&!db.connected&&!(page==='overview'&&!plays.length)&&page!=='settings'?btn('hosted','Connect osu!','link','secondary accountBtn','aria-label="Connect osu!" title="Connect osu!"'):''}<section class="source"><strong>osu!standard</strong><p>${db.lazer&&db.stable?'lazer + stable':db.lazer?'osu!lazer':db.stable?'osu!stable':db.connected?'osu! account':'Local files'}<br>${fmt(plays.length)} plays</p></section>
+  ${db.hosted&&!db.connected&&!(page==='overview'&&!plays.length)&&page!=='settings'?btn('hosted','Connect osu!','link','secondary accountBtn','aria-label="Connect osu!" title="Connect osu!"'):''}<section class="source"><strong>osu!standard</strong><p id="source-summary">${sourceSummary()}</p></section>
   <nav aria-label="Resources">${pages.slice(5).map(nav).join('')}</nav>
   <button type="button" class="profile" aria-label="Choose player profile, ${esc(user)}" title="Choose player profile" data-do="profile"><span class="avatar">${esc(user.slice(0,1).toUpperCase())}</span><span><strong>${esc(user)}</strong><small>${account?(db.connected?'Connected':'Offline'):'Local profile'}</small></span>${ico('chevrons-up-down',16)}</button>
   </div></div></aside>
   <main id="content" tabindex="-1">
    <header><h1>${title}</h1><div class="row tools">
    ${page==='overview'&&plays.length?choices('range','Displayed plays',[[10,'Last 10 plays'],[30,'Last 30 plays'],[100,'Last 100 plays'],[0,'All plays']],limit):''}
-   ${btn('import','Import','upload','secondary')}${btn('sync','Sync data','refresh-cw','secondary')}</div></header>
-   ${db.notices.length?'<div class="note">'+esc(db.notices.join(' '))+'</div>':''}
+   ${btn('import','Import','upload','secondary')}${btn('sync','<span id="sync-label">'+(db.syncStatus?.running?'Syncing…':'Sync now')+'</span>','refresh-cw','secondary')}</div></header>
+   <div id="folder-notices" class="note" ${db.notices.length?'':'hidden'}>${esc(db.notices.join(' '))}</div>
    ${({overview,plays:replayLab,maps:beatmaps,pp:ppView,training,settings,guide})[page]()}
   </main>`;
  if(page==='overview'&&range.length)attachGraph();
@@ -134,7 +134,7 @@ function practiceCard(studio=false){
  </section>`;
 }
 function overview(){
- if(!plays.length)return `<section class="card welcome">${art()}<h2>Find your next practice goal</h2><p>${db.hosted&&!db.connected?'Connect your account to sync scores and available replays, or scan osu!lazer and stable on this PC.':'Scan osu!lazer and stable on this PC or drop in a replay and its matching beatmap.'} Your history stays on this device.</p><div class="row">${db.hosted&&!db.connected?btn('hosted','Connect osu!','link','primary')+btn('scan','Scan both clients','folder-sync','secondary'):btn('scan','Scan both clients','folder-sync','primary')+btn('nav','Account & folders','settings-2','secondary','data-val="settings"')}</div></section><section class="card pad"><h2>Try a practice map</h2><p>You can generate a local map with a tempo and skill of your choice before importing your first score.</p>${btn('nav','Open training studio','crosshair','secondary','data-val="training"')}</section>`;
+ if(!plays.length)return `<section class="card welcome">${art()}<h2>Find your next practice goal</h2><p>${db.autoSync?'Orbit checks for scores and replays from osu!lazer and stable while it’s open.':'Automatic sync is off. Enable it in Settings to keep your scores and replays up to date.'} Your history stays on this device.</p><div class="row">${db.hosted&&!db.connected?btn('hosted','Connect osu!','link','primary'):''}${btn('nav','Game folders','settings-2',db.hosted&&!db.connected?'secondary':'primary','data-val="settings"')}</div></section><section class="card pad"><h2>Try a practice map</h2><p>You can generate a local map with a tempo and skill of your choice before importing your first score.</p>${btn('nav','Open training studio','crosshair','secondary','data-val="training"')}</section>`;
  const acc=range.map(p=>p.accuracy),miss=range.map(p=>p.misses),ur=range.map(p=>p.analysis?.ur).filter(x=>x!=null),combo=range.map(p=>p.combo);
  const count=range.filter(p=>measured(p)&&!assisted(p)).length;
  return `${account?profileStats():''}
@@ -246,7 +246,7 @@ function playResults(){
 }
 function pendingPlay(p){
  const online=canFetch(p);
- return empty(p.hasFile?'Score saved':'No local replay',esc(p.issue||(online?'This replay is available through your connected osu! account.':'Import the .osr and matching .osu or .osz to inspect the cursor and timing.')),`${online?btn('fetch',p.hasFile?'Get chart':'Get public replay','cloud-download','primary','data-val="'+p.key+'"'):''}${btn('import','Import files','upload','secondary')}`);
+ return empty(p.hasFile?'Score saved':'No local replay',esc(p.issue||(online?p.hasFile?'Get the matching chart from osu! to analyze this replay.':'This replay is available through your connected osu! account.':'Import the .osr and matching .osu or .osz to inspect the cursor and timing.')),`${online?btn('fetch',p.hasFile?'Get chart':'Get public replay','cloud-download','primary','data-val="'+p.key+'"'):''}${btn('import','Import files','upload','secondary')}`);
 }
 async function openReplay(p,playback){
  if(!p?.analysis)return;
@@ -410,26 +410,51 @@ function training(){
  ${r('ar','Approach rate',1,10,.5)}${r('od','Overall difficulty',1,10,.5)}${r('cs','Circle size',2,7,.5)}
  <div class="row spread"><strong>Length</strong>${choices('bars','Drill length',[8,16,24,32].map(n=>[n,n+' bars']),drill.bars)}</div>
  </section><section>${practiceCard(true)}
- <article class="card pad"><h2>How to practice</h2><p>${advice[skill]}</p><p>Open the pack in stable or lazer. Play <b>Warmup</b>, then <b>Focus</b>. Try <b>Push</b> when you can repeat a clean pass.</p><p>Each pack has an original beat, a two-bar count-in and three unranked difficulties. Sync after playing to compare results.</p></article></section></div>`;
+ <article class="card pad"><h2>How to practice</h2><p>${advice[skill]}</p><p>Open the pack in stable or lazer. Play <b>Warmup</b>, then <b>Focus</b>. Try <b>Push</b> when you can repeat a clean pass.</p><p>Each pack has an original beat, a two-bar count-in and three unranked difficulties. ${db.autoSync?'Leave Orbit open to see your results after playing.':'Sync after playing to compare results.'}</p></article></section></div>`;
 }
 function updateStudio(){
  for(const key of ['bpm','ar','od','cs','spacing']){const el=$('#d-'+key);if(el){drill[key]=+el.value;$('#v-'+key).value=el.value}}
  drill.bars=+$('#bars').value;$('#studio-summary').textContent=drill.bars+' bars at '+drill.bpm+' BPM.\n'+Math.round((drill.bars+2)*240/drill.bpm)+' seconds including the count-in.';
 }
 
+function sourceSummary(){
+ return (db.lazer&&db.stable?'lazer + stable':db.lazer?'osu!lazer':db.stable?'osu!stable':db.connected?'osu! account':'Local files')+'<br>'+fmt(plays.length)+' plays';
+}
+function folderRow(client){
+ const name='osu!'+client,pin=db[client+'Override'],path=db[client];
+ const mode=pin?(path?'Custom':'Unavailable'):(path?'Detected':'Automatic');
+ return `<div class="folder-row">
+  <div><strong>${name}</strong><span>${mode}</span>
+   <p dir="auto">${esc(pin||path||(client==='lazer'?'Choose a data folder containing client.realm.':'Choose a game folder containing Songs or scores.db.'))}</p>
+  </div>
+  <div class="row">${pin?btn('unpin','Use automatic','','plain more','data-val="'+client+'" aria-label="Use automatic detection for '+name+'"'):''}
+  ${btn('browse','Browse','folder-open','secondary small','data-val="'+client+'" aria-label="Choose '+name+' folder"')}</div>
+ </div>`;
+}
+function syncMessage(){
+ if(db.syncStatus?.message)return db.syncStatus.message;
+ if(db.autoSync===false)return 'Automatic sync is off. Select Sync now to check both clients.';
+ if(!db.lastScan)return 'Checking this PC for osu!…';
+ if(!db.lazer&&!db.stable)return 'No local game found.'+(db.connected?' Checking your osu! account.':' Open osu! or choose a folder.');
+ return 'Last local check '+full(db.lastScan)+' · '+fmt(db.plays.length)+' scores · '+fmt(db.plays.filter(p=>p.hasFile).length)+' replay files';
+}
+function accountLine(){
+ return db.player?'Signed in as <b>'+esc(db.player.username)+'</b>. Last account sync '+esc(full(db.lastSync))+'.':db.autoSync?'Waiting for your first score update.':'Select Sync now to load your account.';
+}
 function settings(){
  return `<div class="settings"><section class="card pad"><div class="row spread"><h2>osu! account</h2><span class="tag">${db.connected?'Connected':'Offline'}</span></div>
- ${db.connected?`<p>${db.player?'Signed in as <b>'+esc(db.player.username)+'</b>. Last account sync '+esc(full(db.lastSync))+'.':'Sync to load your account.'}</p><div class="row">${btn('sync','Sync scores','refresh-cw','primary')}${btn('disconnect','Disconnect','log-out','secondary')}</div>`:
+ ${db.connected?`<p id="account-line">${accountLine()}</p><div class="row">${btn('disconnect','Disconnect','log-out','secondary')}</div>`:
  `<p>Connect to see global and country rank, pp, recent attempts, best scores and public replays from stable and lazer.</p>
  ${db.hosted?btn('hosted','Connect osu!','link','primary'):'<p class="note">Online sign-in is unavailable in this build.</p>'}
  <p class="caption">Approve access on osu.ppy.sh. Orbit remembers your connection on this PC.</p>`}
  <p class="caption">Sync checks up to 100 recent plays and 200 top scores. For older scores, open Beatmaps → Most played. Only replays osu! makes available can be downloaded.</p>
  </section>
+ <section class="card pad" id="game-folders"><div class="row spread"><h2>Game folders</h2>
+ <label class="local-toggle"><input type="checkbox" id="auto-sync" ${db.autoSync!==false?'checked':''}>Automatic sync</label></div>
+ <p>While Orbit is open, it checks local scores and replays first. With a connected account, it checks osu! every two minutes for missing plays and available replays.</p>
+ <div id="folder-paths">${folderRow('lazer')}${folderRow('stable')}</div>
+ <p class="caption" role="status" id="sync-status">${esc(syncMessage())}</p></section>
  ${replaySettings()}
- <section class="card pad"><h2>Game folders</h2><p><label class="local-toggle"><input type="checkbox" id="watch" ${localStorage.getItem('watch')==='1'?'checked':''}> Check for new local scores while Orbit is open</label></p><p>Orbit reads a copy of lazer’s database and scans stable’s Songs, Replays and Data/r. It does not change your game. Leave a field empty for automatic detection.</p>
- <form id="folders"><label>osu!lazer folder (contains client.realm)<input name="lazer" placeholder="Auto-detect" value="${esc(db.lazer)}"></label>
- <label>osu!stable game folder<input name="stable" placeholder="Auto-detect" value="${esc(db.stable)}"></label><button type="submit" class="btn secondary">${ico('folder-open',17)} Save and scan</button></form>
- <p class="caption">${fmt(Object.keys(db.maps).length)} charts · ${fmt(db.plays.length)} scores · ${fmt(db.plays.filter(p=>p.hasFile).length)} replay files on this PC. ${db.lastScan?'Last scanned '+esc(full(db.lastScan)):''}</p></section>
  <section class="card pad"><h2>Local data</h2><p>Orbit saves your scores, charts, replay files and estimates under <code>%LOCALAPPDATA%\\Orbit\\profile</code>. A sync keeps older plays. Account credentials are encrypted for this Windows user. The local library is readable by anyone with access to your Windows profile.</p><p>Disconnecting removes the login. Clear history also deletes your local Orbit data and settings. Your osu! files are untouched.</p><div class="row">${btn('clear','Clear history','trash-2','secondary danger')}${btn('quit','Quit Orbit','log-out','secondary')}</div></section></div>`;
 }
 function guide(){
@@ -476,7 +501,7 @@ async function startLogin(){
 async function sync(action='sync',body={}){
  modal.close();await run('Scanning game folders…',async()=>{
  try{await request(action,body)}finally{await load()}
- notice('Library updated · '+plays.length+' plays · '+plays.filter(measured).length+' analyzed')
+ if(action!=='folders')notice('Library updated · '+plays.length+' plays · '+plays.filter(measured).length+' analyzed')
  });
 }
 async function onlineSearch(){
@@ -519,6 +544,15 @@ document.addEventListener('click',async e=>{
    break;
  }
  case 'profile':popup('Player profile',`<p>Choose whose scores to analyze. Orbit keeps each player’s results separate.</p>${users.length?choices('person','Player',users.map(([id,x])=>[id,x.name+' · '+fmt(x.count)+' plays']),person):''}<p>${btn('nav',db.connected?'Manage account':'Connect osu!','link','primary','data-val="settings"')}</p>`);break;
+ case 'browse':case 'unpin':{
+    try{
+      const path=act==='browse'?(await request('browse',{client:val})).path:'';
+      if(path==null)break;
+      await sync('folders',{[val]:path});
+      $('[data-do="browse"][data-val="'+val+'"]')?.focus({preventScroll:true});
+    }catch(error){notice(error.message,true)}
+    break;
+ }
  case 'sync':case 'scan':await sync(act);break;
  case 'import':importDialog();break;
  case 'pick':$('#files').click();break;
@@ -579,10 +613,9 @@ document.addEventListener('click',async e=>{
 });
 document.addEventListener('submit',async e=>{
  e.preventDefault();const form=Object.fromEntries(new FormData(e.target));modal.close();
- if(e.target.id==='folders')await sync('scan',form);
  if(e.target.id==='replay-settings')await saveReplaySettings(form);
  if(e.target.id==='skill-search')await onlineSearch();
- if(e.target.id==='clear')await run('Removing local history…',async()=>{await request('clear',form);localStorage.removeItem('watch');person='';metric='Accuracy';await load();notice('Orbit history cleared.')});
+ if(e.target.id==='clear')await run('Removing local history…',async()=>{await request('clear',form);person='';metric='Accuracy';await load();notice('Orbit history cleared.')});
 });
 document.addEventListener('input',e=>{
  if(e.target.id==='search'){search=e.target.value;viewLimit=25;$('#results').innerHTML=page==='plays'?playResults():mapsList()}
@@ -591,7 +624,16 @@ document.addEventListener('input',e=>{
 document.addEventListener('change',async e=>{
  const el=e.target;
  switch(el.id){
- case 'watch':localStorage.setItem('watch',el.checked?'1':'0');break;
+ case 'auto-sync':
+    el.disabled=true;
+    try{
+       await request('auto-sync',{enabled:el.checked});
+       db.autoSync=el.checked;
+       await refreshLibrary();
+       paintSync();
+    }catch(error){el.checked=db.autoSync;notice(error.message,true)}
+    finally{el.disabled=false}
+    break;
  case 'files':addFiles([...el.files]);el.value='';break;
  case 'range':limit=+el.value;compute();skill=focus.skill;render();$('#range').focus();break;
  case 'person':modal.close();person=el.value;metric='Accuracy';compute();go('overview');break;
@@ -611,7 +653,7 @@ run('Loading your library…',async()=>{
  db=await request('state');
  const auth=address.searchParams.get('auth');
  const authMessages={
-  connected:'Account connected.',retry:'Connected. Use Sync data to retry the first score download.',
+  connected:'Account connected.',retry:'Connected. The first account sync was interrupted.',
   denied:'Access declined. Connect again when you’re ready.',expired:'Sign-in expired. Select Connect osu! and use the newest tab.',
   network:'Can’t reach the sign-in service. Check your connection and try again.',
   client:'osu! rejected Orbit’s registration. The publisher needs to fix it. Local replays are available.',
@@ -620,9 +662,6 @@ run('Loading your library…',async()=>{
   error:'Sign-in didn’t finish. Please try again from Orbit.'
  };
  if(auth){history.replaceState({},'',location.pathname);page=auth==='connected'?'overview':'settings'}
- if(!db.lastScan&&!sessionStorage.getItem('scanned')){
-    sessionStorage.setItem('scanned','1');await request('scan',{});db=await request('state');
- }
  compute();render();
  if(auth){
     const success=auth==='connected'||auth==='retry';
@@ -631,18 +670,71 @@ run('Loading your library…',async()=>{
     else $('.settings .card').insertAdjacentHTML('afterbegin','<p role="alert" class="note">'+esc(text)+'</p>');
  }
 });
-async function checkLocal(){
- if(!db||closed||loading||modal.open||localStorage.getItem('watch')!=='1'||detail||!['overview','plays'].includes(page))return;
- try{
-    if(!(await request('changed')).changed||loading)return;
-    loading=true;const old=db.plays.length;
-    await request('scan',{});
-    db=await request('state');compute();
-    if(!modal.open&&!detail&&['overview','plays'].includes(page)&&db.plays.length>old){
-        render();notice((db.plays.length-old)+' new plays saved.');
-    }
- }catch{notice('Local auto-scan failed. Use Sync data to retry.',true)}
- finally{loading=false}
+// A hidden window only suspends painting. The desktop service continues syncing.
+let readingSync=false;
+function paintSync(){
+ const label=$('#sync-label');
+ if(label)label.textContent=db.syncStatus?.running?'Syncing…':'Sync now';
+ const status=$('#sync-status');
+ if(status)status.textContent=syncMessage();
 }
-setInterval(checkLocal,60000);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkLocal()});
+async function refreshLibrary(){
+ const before=db,fresh=await request('state');
+ if(db!==before||loading||closed)return;
+ if(!db.player&&fresh.player&&!detail)person=String(fresh.player.id);
+ db=fresh;compute();watchDownloads();
+ const source=$('#source-summary'),warnings=$('#folder-notices');
+ if(source)source.innerHTML=sourceSummary();
+ if(warnings){warnings.hidden=!db.notices.length;warnings.textContent=db.notices.join(' ')}
+ if(page!=='overview'&&before.player?.id!==db.player?.id&&!detail){
+    const profile=$('.profile'),name=users.find(x=>x[0]===person)?.[1].name||'Local';
+    if(profile){
+      profile.setAttribute('aria-label','Choose player profile, '+name);
+      profile.querySelector('.avatar').textContent=name.slice(0,1).toUpperCase();
+      profile.querySelector('strong').textContent=name;
+      profile.querySelector('small').textContent=account?(db.connected?'Connected':'Offline'):'Local profile';
+    }
+ }
+ paintSync();
+ if(page==='settings'){
+   if($('#account-line'))$('#account-line').innerHTML=accountLine();
+   if($('#cache-usage')){
+     $('#cache-usage').innerHTML=cacheUsage(db.replayCache);
+     $('[data-do="cache-clear"]').disabled=!db.replayCache.usedBytes;
+   }
+   const paths=$('#folder-paths');
+   if(paths&&!paths.contains(document.activeElement))paths.innerHTML=folderRow('lazer')+folderRow('stable');
+   return;
+ }
+ if(modal.open||page==='training'||page==='pp'||page==='guide')return;
+ if(page==='plays'){
+   if(detail){
+     const p=selected();
+     if(!$('#field')&&p?.analysis&&(!$('.saved-review')||canWatch(p)))render();
+     else if(p&&!p.analysis&&!$('#replay-body')?.contains(document.activeElement))$('#replay-body').innerHTML=pendingPlay(p);
+     return;
+   }
+   if($('#results')&&!$('#results').contains(document.activeElement))$('#results').innerHTML=playResults();
+   if(!$('#download-status')?.contains(document.activeElement))updateQueue();
+   return;
+ }
+ if(page==='maps'){
+   if(!catalogMode()&&$('#results')&&!$('#results').contains(document.activeElement))$('#results').innerHTML=mapsList();
+   return;
+ }
+ if(!$('#content').contains(document.activeElement)||document.activeElement===$('#content'))render();
+ else refreshOverview=true;
+}
+async function checkSync(){
+ if(!db?.syncStatus||closed||loading||readingSync||document.hidden||modal.open)return;
+ readingSync=true;
+ try{
+   const before=db,status=await request('sync-status');
+   if(before!==db||loading)return;
+   if(status.revision!==db.syncStatus.revision)await refreshLibrary();
+   else{db.syncStatus=status;paintSync()}
+ }catch{ /* A later poll will pick up the same revision. */ }
+ finally{readingSync=false}
+}
+setInterval(checkSync,3000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)checkSync()});

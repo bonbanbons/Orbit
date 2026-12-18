@@ -5,10 +5,15 @@ ORBIT   /   osu!standard training tracker for Windows x64
    uses the Microsoft Edge WebView2 Runtime on Windows 10 or 11. The .NET
    runtime is included. Choose Connect osu! or Use local replays.
 
-2. On first use Orbit checks both osu!lazer and osu!stable on this PC. This can
-   take a while on a big library. It copies chart and replay files to its own
-   data folder. It never edits the game database. Use Settings for a custom
-   install, or Import to add .osr replays together with .osu charts or .osz packs.
+2. Leave Orbit open or minimized. Automatic sync is on by default. Orbit looks
+   for osu!lazer and osu!stable under your Windows user, then watches for new
+   scores, charts and replays. The first scan can take a while. Orbit copies
+   files into its own library and never edits the game database.
+
+   Settings > Game folders shows the detected paths. To choose a different
+   location, click Browse beside the client. Choose the stable game folder or
+   the lazer data folder containing client.realm and files. Use automatic
+   restores detection for that client. Import also accepts .osr, .osu and .osz.
    Choose your player from the profile button if several people use this PC.
 
 3. In Overview, choose a time range and click a skill to compare it to your
@@ -17,8 +22,8 @@ ORBIT   /   osu!standard training tracker for Windows x64
 
 4. Use Training studio to create a practice pack. Open the saved .osz
    with the client you use. Play Warmup, Focus and Push. They are unranked.
-   Use Sync data after playing. You can enable automatic local checks in Settings
-   while using Overview or the replay list. Online sync is initiated by you.
+   New plays appear automatically once osu! saves them. If you turn off
+   Automatic sync, select Sync now when you want to refresh.
 
 5. Click Connect osu! and approve access in your browser on osu.ppy.sh.
    Leave Orbit open and it will show your account automatically. If your
@@ -26,8 +31,10 @@ ORBIT   /   osu!standard training tracker for Windows x64
    the temporary link to a browser on this PC. No developer setup is needed
    for players. Only enter your osu! password on osu.ppy.sh.
 
-6. Sync data loads recent and top scores. Orbit downloads available replays
-   in the background while open. Check progress or stop in Replay lab.
+6. Orbit analyzes local replays first. It checks your connected account for
+   recent and top scores every two minutes and downloads missing replays or
+   charts when available. Check progress or stop in Replay lab. Select
+   Download and analyze to resume, or reopen Orbit with downloads enabled.
    For older plays use Beatmaps > Most played > Get my maps,
    select Get scores and open a play. The public service has limited history.
    Some replays are missing or have an older chart revision. Import the original
@@ -48,7 +55,8 @@ ORBIT   /   osu!standard training tracker for Windows x64
 
 8. Close the window to exit. Uninstall through Windows Settings > Apps.
    Your data lives in %LOCALAPPDATA%\Orbit\profile. Disconnect removes the
-   login. Clear history also deletes Orbit's library, never your game files.
+   login. Clear history also deletes Orbit's library and pauses automatic sync.
+   Your original game files stay in place.
    The library is not encrypted. Windows protects account credentials for the
    current Windows user. Use separate Windows users on shared computers.
 

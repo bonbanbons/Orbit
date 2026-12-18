@@ -12,11 +12,13 @@ public sealed class ReplayDownloads(Archive archive, IReplaySource source, Semap
     CancellationTokenSource? current;
     int owner, done, analyzed, failed;
     long revision, generation;
+    bool paused;
     string message = "";
     public Task Completion { get; private set; } = Task.CompletedTask;
 
-    bool Eligible(Play p) => source.Connected && p.Id>0 && p.OnlineReplay &&
-        p.UserId>0 && p.UserId==archive.Data.Player?.Id;
+    bool Eligible(Play p) => source.Connected && p.Id>0 &&
+        p.UserId>0 && p.UserId==archive.Data.Player?.Id &&
+        (p.OnlineReplay || p.HasFile && archive.Data.Maps.GetValueOrDefault(p.Hash) is { Id:>0,HasChart:false });
 
     IEnumerable<Play> Pending() => archive.Data.Plays.Values
         .Where(p=>p.Analysis==null && Eligible(p));
@@ -26,7 +28,8 @@ public sealed class ReplayDownloads(Archive archive, IReplaySource source, Semap
 
     public void Start(bool automatic=false)
     {
-        if (automatic && !archive.Data.AutoDownload) return;
+        if (automatic && (paused || !archive.Data.AutoDownload)) return;
+        if (!automatic) paused=false;
         if (!source.Connected || archive.Data.Player is not { } profile)
             throw new InvalidOperationException("Connect osu! and sync scores first.");
         if (current!=null && owner!=profile.Id) Stop();
@@ -45,8 +48,9 @@ public sealed class ReplayDownloads(Archive archive, IReplaySource source, Semap
         Completion=Task.Run(()=>Process(job));
     }
 
-    public void Stop(bool reset=false)
+    public void Stop(bool reset=false,bool pause=false)
     {
+        if(reset || pause)paused=pause;
         generation++;
         if(current!=null)
         {
@@ -139,7 +143,7 @@ public sealed class ReplayDownloads(Archive archive, IReplaySource source, Semap
             {
                 cancellation.ThrowIfCancellationRequested();
                 if(generation!=epoch || !archive.Data.Plays.TryGetValue(key,out var saved) ||
-                   !ReferenceEquals(saved,play) || play.Id!=id || !Eligible(play))
+                   !ReferenceEquals(saved,play) || play.Id!=id || !source.Connected || play.UserId!=archive.Data.Player?.Id)
                     throw new DownloadPaused("Replay request cancelled. Check your connected profile.");
             }
 
@@ -151,6 +155,7 @@ public sealed class ReplayDownloads(Archive archive, IReplaySource source, Semap
                 play=p;id=p.Id;epoch=generation;
                 if(!detailed && p.Analysis!=null)return null;
                 stored=archive.ReadReplay(p);
+                if(stored==null && !p.OnlineReplay)throw new InvalidDataException("Import the original replay file.");
                 mapId=archive.Data.Maps.GetValueOrDefault(p.Hash)?.Id??0;
             }
             finally{gate.Release();}
@@ -161,8 +166,12 @@ public sealed class ReplayDownloads(Archive archive, IReplaySource source, Semap
             try
             {
                 Check();
+                if(!detailed && play.Analysis!=null)return null;
                 if(replay.Score.UserId>0 && replay.Score.UserId!=play.UserId)
                     throw new InvalidDataException("Unexpected replay player.");
+                if((replay.Score.Id>0 && replay.Score.Id!=play.Id) ||
+                    (replay.Score.LegacyId>0 && play.LegacyId>0 && replay.Score.LegacyId!=play.LegacyId))
+                    throw new InvalidDataException("Unexpected replay score.");
                 chart=archive.ChartBytes(replay.Score.Hash);
             }
             finally{gate.Release();}
@@ -171,6 +180,7 @@ public sealed class ReplayDownloads(Archive archive, IReplaySource source, Semap
             try
             {
                 Check();
+                if(!detailed && play.Analysis!=null)return null;
                 var detail=archive.AnalyzeDownload(play,replay,bytes,chart,detailed);
                 archive.Save();
                 revision++;

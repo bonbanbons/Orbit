@@ -18,6 +18,19 @@ public sealed class DesktopSession(string origin)
     private string? state;
     private volatile OrbitForm? window;
 
+    public async Task<string?> ChooseFolderAsync(bool lazer,CancellationToken cancellation)
+    {
+        var form=window??throw new InvalidOperationException("Open the Orbit window to choose a folder.");
+        return await form.InvokeAsync<string?>(()=>
+        {
+            using var dialog=new FolderBrowserDialog{
+                Description=lazer?"Choose your osu!lazer data folder":"Choose your osu!stable game folder",
+                ShowNewFolderButton=false,UseDescriptionForTitle=true
+            };
+            return dialog.ShowDialog(form)==DialogResult.OK ? GameFolders.Validate(dialog.SelectedPath,lazer) : null;
+        },cancellation);
+    }
+
     public bool LaunchLogin(string url)
     {
         var target = new Uri(url);
@@ -54,8 +67,8 @@ public sealed class DesktopSession(string origin)
     {
         var (title, body) = result switch
         {
-            "connected" => ("Account connected", "Your scores are ready. Return to the Orbit app to review your progress."),
-            "retry" => ("Account connected", "Score sync couldn’t finish. Return to Orbit and select Sync data to retry."),
+            "connected" => ("Account connected", "Return to Orbit. Your scores and available replays will appear as they sync."),
+            "retry" => ("Account connected", "Score sync couldn’t finish. Return to Orbit and select Sync now to retry."),
             "denied" => ("Access declined", "You can use local replays or select Connect osu! in Orbit when you’re ready."),
             "expired" => ("Sign-in link expired", "Use the newest sign-in tab. If it has expired, select Connect osu! again in Orbit."),
             "network" => ("Connection interrupted", "Check your internet connection, then select Connect osu! again in Orbit."),

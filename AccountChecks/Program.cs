@@ -27,8 +27,9 @@ using (var api = new OsuApi(dir, cb, handler)) {
     Check(api.Connected);
     var data = await api.SyncAsync();
     Check(data.Profile is { Id: 333, GlobalRank: null, Accuracy: 98.5, Country: "FR", CountryRank: 2 });
-    Check(data.Recent.Single() is { Id: 2345345345345, PerfectCombo: true, Rate: 1.15, HasCustomMods: true, HasReplay: true, Great: 123, Misses: 0, Grade: "X", Accuracy: 100 });
+    Check(data.Recent.Single() is { Id: 2345345345345, LegacyId: 0, PerfectCombo: true, Rate: 1.15, HasCustomMods: true, HasReplay: true, Great: 123, Misses: 0, Grade: "X", Accuracy: 100 });
     Check(data.Best.Length == 200 && data.Best[0] is { PerfectCombo: false, HasReplay: false, HasCustomMods: false, Rate: 1.5, Pp: 567.321, Misses: 3, Map: { Id: 1993, Mode: 0, Stars: 5.4 } });
+    Check(data.Best[0] is { Id: 1, LegacyId: 4000000000L } && data.Best[199] is { Id: 200, LegacyId: 4000000199L });
     await api.SyncAsync();
     Check(handler.Calls == 6);
     var maps = await api.SearchAsync(5.1);
@@ -111,7 +112,9 @@ class Mock : HttpMessageHandler
             if (recent) result.Content = new StringContent("["+s.ToJsonString()+"]");
             else {
                 int start = url.Contains("offset=100") ? 100 : 0;
-                result.Content = new StringContent("["+string.Join(",",Enumerable.Range(start,100).Select(i=>{s["id"]=i+1; return s.ToJsonString();}))+"]");
+                result.Content = new StringContent("["+string.Join(",",Enumerable.Range(start,100).Select(i=>{
+                    s["id"]=i+1; s["legacy_score_id"]=4000000000L+i; return s.ToJsonString();
+                }))+"]");
             }
         } else if (url == "/api/v2/users/333/beatmapsets/most_played?limit=100&offset=100") {
             result.Content = new StringContent("""[{"beatmap":{"id":1993,"mode":"osu"},"beatmapset":{"id":199}},{"beatmap":{"id":1994,"mode":"mania"},"beatmapset":{"id":199}}]""");

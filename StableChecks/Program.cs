@@ -1,5 +1,6 @@
 using Orbit;
 using System.Security.Cryptography;
+using SharpCompress.Compressors.LZMA;
 
 string dir = Directory.CreateTempSubdirectory("OrbitStableTest-").FullName;
 Directory.CreateDirectory(dir);
@@ -115,7 +116,9 @@ var plays=StableScores.Read(dir).ToList();
 Check(plays.Count==4,"Invalid records and ruleset filtering");
 Check(plays[0].Hash==md5 && plays[0].User=="Téster" && plays[0].Date.UtcTicks==testDate &&
     plays[0].Date.Offset==TimeSpan.Zero && plays[0].Grade=="SSH" && plays[0].Accuracy==100 &&
-    plays[0].Rate==1.5 && plays[0].Mods.SequenceEqual(new[]{"HD","NC"}) && plays[0].Id==0 && !plays[0].HasFile,"Legacy ID, UTC, NC, HD, no replay");
+    plays[0].Rate==1.5 && plays[0].Mods.SequenceEqual(new[]{"HD","NC"}) && !plays[0].HasFile,"UTC, NC, HD, no replay");
+Check(plays[0] is { Id: 0, LegacyId: 321 } && plays[1] is { Id: 0, LegacyId: 4000000000L },
+    "scores.db keeps 32- and 64-bit legacy IDs separate from API IDs");
 Check(plays[1].Grade=="SH" && plays[1].Perfect && plays[1].Passed && plays[1].Combo==144,"Silver S and perfect combo");
 Check(plays[2].Grade=="B" && plays[2].Rate==.75 && !plays[2].Perfect && Math.Abs(plays[2].Accuracy-92.66666666666667)<1e-7,"Stable hit ratio grade and accuracy");
 Check(plays[3].Mods.SequenceEqual(new[]{"PF"}),"PF removes SD");
@@ -123,4 +126,41 @@ using(var fs=File.OpenWrite(dbScores))fs.SetLength(fs.Length-5);
 Check(StableScores.Read(dir).Count()==3,"Truncation keeps only complete scores");
 File.WriteAllBytes(dbScores,[..BitConverter.GetBytes(20250108),1,0,0,0,11,255,255,255,255,255,255]);
 Check(!StableScores.Read(dir).Any(),"Overlong varint rejected");
+
+Play ReplayHeader(int version, long legacyId, string? metadata = null, int flags = 0)
+{
+    using var stream = new MemoryStream();
+    using var writer = new BinaryWriter(stream);
+    void Text(string s) { writer.Write((byte)11); writer.Write(s); }
+    writer.Write((byte)0); writer.Write(version);
+    Text(md5); Text("Tester"); Text(md5);
+    foreach (var count in new[] { 100, 0, 0, 0, 0, 0 }) writer.Write((ushort)count);
+    writer.Write(1234567); writer.Write((ushort)144); writer.Write(true); writer.Write(flags);
+    writer.Write((byte)0); writer.Write(testDate);
+    writer.Write(1); writer.Write((byte)0); // Header-only read skips these frame bytes.
+    if (version >= 20140721) writer.Write(legacyId);
+    else if (version >= 20121008) writer.Write((int)legacyId);
+    if (metadata != null)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(metadata);
+        using var packed = new MemoryStream();
+        byte[] properties;
+        using (var encoder = LzmaStream.Create(new LzmaEncoderProperties(false, 65536), false, packed))
+        {
+            properties = encoder.Properties;
+            encoder.Write(bytes, 0, bytes.Length);
+        }
+        writer.Write(properties.Length + sizeof(long) + (int)packed.Length);
+        writer.Write(properties); writer.Write(bytes.LongLength); writer.Write(packed.ToArray());
+    }
+    return Replay.Parse(stream.ToArray(), headerOnly: true).Score;
+}
+Check(ReplayHeader(20121007, 0) is { Id: 0, LegacyId: 0 } &&
+    ReplayHeader(20121008, 321) is { Id: 0, LegacyId: 321 } &&
+    ReplayHeader(20140721, 4000000000L) is { Id: 0, LegacyId: 4000000000L }, "Replay ID version boundaries");
+Check(ReplayHeader(30000001, 4000000000L, "{}") is { Id: 0, LegacyId: 4000000000L } &&
+    ReplayHeader(30000001, -1, """{"online_id":-1}""") is { Id: 0, LegacyId: 0 },
+    "Missing lazer online IDs never use the legacy ID");
+Check(ReplayHeader(30000001, 321, """{"online_id":9876543210}""", 1 << 23) is { Id: 9876543210L, LegacyId: 321 },
+    "Lazer reads the score metadata directly after the legacy ID");
 

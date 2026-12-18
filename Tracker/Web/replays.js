@@ -1,7 +1,8 @@
 'use strict';
 
 const canWatch=p=>!!p.hasFile&&model(p).hasChart!==false;
-const canFetch=p=>!!(account&&db.connected&&p.onlineReplay&&p.id>0&&p.userId===account.id);
+const canFetch=p=>!!(account&&db.connected&&p.id>0&&p.userId===account.id&&
+ (p.onlineReplay||p.hasFile&&model(p).id>0&&model(p).hasChart===false));
 function replayLabel(p){
  if(p.analysis)return canWatch(p)?'Analyzed':'Summary';
  return p.hasFile?'Saved':p.onlineReplay?'Online':'Score only';
@@ -32,7 +33,7 @@ function replayActions(){
  const n=q.pending;
  const headline=q.running?'Analyzing public replays':n?fmt(n)+(n===1?' replay needs analysis':' replays need analysis'):'Replay analysis';
  const line=q.running?fmt(q.done)+' of '+fmt(q.total)+' checked, '+fmt(q.analyzed)+' analyzed'+(q.failed?', '+fmt(q.failed)+' unavailable':''):
-   q.message||(n?'Orbit checks your cursor and taps against the matching beatmap.':'Sync scores to check for more public replays.');
+   q.message||(n?'Orbit checks your cursor and taps against the matching beatmap.':db.autoSync?'Orbit checks for new replays automatically.':'Sync scores to check for more public replays.');
  return `<div class="replay-queue row spread">
    <div class="queue-text"><h2>${headline}</h2><p role="status">${esc(line)}</p>
     ${q.running?`<progress aria-label="Replays checked" max="${q.total}" value="${q.done}"></progress>`:''}
@@ -67,7 +68,7 @@ function replaySettings(){
    <div class="row spread"><h2>Replay downloads</h2>${btn('cache-clear','Clear cache','','secondary small',c.usedBytes?'':'disabled')}</div>
    <div id="cache-usage">${cacheUsage(c)}</div>
    <form id="replay-settings">
-    <label class="local-toggle"><input type="checkbox" name="auto" id="auto-replays" ${c.autoDownload?'checked':''}>Download and analyze new public replays when I sync</label>
+    <label class="local-toggle"><input type="checkbox" name="auto" id="auto-replays" ${c.autoDownload?'checked':''}>Download missing replays and beatmaps from osu! for analysis</label>
     <div class="row storage-controls">
      <label for="cache-limit">Cache limit (MiB)</label>
      <input type="number" id="cache-limit" name="limit" required min="0" max="32768" step="1" inputmode="numeric" value="${c.limitMiB}" aria-describedby="cache-hint">
@@ -109,22 +110,8 @@ async function pollDownloads(){
    if(db!==initial||loading)return;
    const old=db.replayStatus;
    if(old.revision!==q.revision){
-     const fresh=await request('state');
-     if(db!==initial||loading||db.replayStatus!==old)return;
-     db=fresh;compute();
-     if(page==='settings'&&$('#cache-usage')){
-       $('#cache-usage').innerHTML=cacheUsage(db.replayCache);
-       $('[data-do="cache-clear"]').disabled=!db.replayCache.usedBytes;
-     }
-     if(!modal.open){
-       if(page==='plays'&&!detail&&$('#results')&&!$('#results').contains(document.activeElement))$('#results').innerHTML=playResults();
-       if(page==='plays'&&detail&&!$('#field')&&selected()?.analysis&&!$('.saved-review'))render();
-       if(page==='overview'){
-         const active=document.activeElement;
-         if(active===$('#content')||!$('#content').contains(active))render();
-         else refreshOverview=true;
-       }
-     }
+     await refreshLibrary();
+     if(loading||closed)return;
    }else db.replayStatus=q;
    if(old.done!==q.done||old.running!==q.running||old.total!==q.total||!db.replayStatus.running)updateQueue();
    if(!q.running&&q.message)notice(q.message);

@@ -17,7 +17,7 @@ public sealed record OnlineProfile(int Id, string Username, string Avatar, strin
     double Pp, double Accuracy, int? GlobalRank, int? CountryRank, int PlayCount, int[] RankHistory);
 public sealed record OnlineScore(long Id, DateTimeOffset Date, OnlineMap Map, double Accuracy,
     int Combo, int Misses, int Great, int Ok, int Meh, double? Pp, string Grade, bool Passed,
-    string[] Mods, bool HasReplay, double Rate, bool HasCustomMods, bool PerfectCombo = false);
+    string[] Mods, bool HasReplay, double Rate, bool HasCustomMods, bool PerfectCombo = false, long LegacyId = 0);
 public sealed record OnlineMap(int Id, int SetId, string Hash, string Title, string Artist,
     string Version, string Creator, int Mode, double Stars, double Bpm, double Ar, double Od,
     double Cs, int Length, int MaxCombo, string? SearchTag = null, bool? Ranked = null,
@@ -71,8 +71,13 @@ public interface IReplaySource
 
 public sealed class DownloadPaused(string message) : InvalidOperationException(message);
 
-/// <summary>One user per app instance. All network activity is initiated by the player.</summary>
-public sealed class OsuApi : IReplaySource, IDisposable
+public interface IAccountSource : IReplaySource
+{
+    Task<OnlineData> SyncAsync(int mode=0,CancellationToken cancellation=default);
+}
+
+/// <summary>One connected account per app instance. The desktop scheduler owns automatic requests.</summary>
+public sealed class OsuApi : IAccountSource, IDisposable
 {
     private const string Base = "https://osu.ppy.sh/";
     private const string Api = Base + "api/v2/";
@@ -270,13 +275,13 @@ public sealed class OsuApi : IReplaySource, IDisposable
         finally { CryptographicOperations.ZeroMemory(clear); }
     }
 
-    public async Task<OnlineData> SyncAsync(int mode = 0)
+    public async Task<OnlineData> SyncAsync(int mode = 0,CancellationToken cancellation=default)
     {
         string name = ModeName(mode);
-        await gate.WaitAsync();
+        await gate.WaitAsync(cancellation);
         try
         {
-            var user = Parse(await GetAsync(Api + $"me/{name}"));
+            var user = Parse(await GetAsync(Api + $"me/{name}",cancellation:cancellation));
             var stats = user["statistics"] ?? user["statistics_rulesets"]?[name];
             var history = user["rank_history"]?["data"] as JsonArray;
             int id = Int(user, "id");
@@ -288,13 +293,13 @@ public sealed class OsuApi : IReplaySource, IDisposable
                 Int(stats, "play_count"), history?.Select(x => x?.GetValue<int>() ?? 0).ToArray() ?? []);
             var root = Api + $"users/{id}/scores/";
             string query = $"?mode={name}&legacy_only=0&limit=100";
-            var recent = Scores(Parse(await GetAsync(root + "recent" + query + "&include_fails=1")), mode, userId:id);
-            var first = Parse(await GetAsync(root + "best" + query));
+            var recent = Scores(Parse(await GetAsync(root + "recent" + query + "&include_fails=1",cancellation:cancellation)), mode, userId:id);
+            var first = Parse(await GetAsync(root + "best" + query,cancellation:cancellation));
             var best = Scores(first, mode, userId:id);
             // osu-web limits recent to 100 plays in 24 h and best to 200 distinct maps.
             if (first is JsonArray { Count: 100 })
             {
-                var next = Scores(Parse(await GetAsync(root + "best" + query + "&offset=100")), mode, userId:id);
+                var next = Scores(Parse(await GetAsync(root + "best" + query + "&offset=100",cancellation:cancellation)), mode, userId:id);
                 best = best.Concat(next).DistinctBy(s => s.Id).ToArray();
             }
             return new OnlineData(profile, recent, best);
@@ -588,11 +593,12 @@ public sealed class OsuApi : IReplaySource, IDisposable
                         rate = settings?["speed_change"]?.GetValue<double>() ?? (acronym is "DT" or "NC" ? 1.5 : 0.75);
                 }
             }
-            var perfect = row["legacy_score_id"] is not null ? Bool(row, "legacy_perfect") : Bool(row, "is_perfect_combo");
+            long legacyId = Math.Max(0L, row["legacy_score_id"]?.GetValue<long>() ?? 0);
+            var perfect = legacyId > 0 ? Bool(row, "legacy_perfect") : Bool(row, "is_perfect_combo");
             result.Add(new OnlineScore(row["id"]?.GetValue<long>() ?? 0, date, chart,
                 100 * Num(row, "accuracy"), Int(row, "max_combo"), Int(stats, "miss"), Int(stats, "great"),
                 Int(stats, "ok"), Int(stats, "meh"), row["pp"]?.GetValue<double>(), Str(row, "rank"),
-                Bool(row, "passed"), mods.ToArray(), Bool(row, "has_replay"), rate, custom, perfect));
+                Bool(row, "passed"), mods.ToArray(), Bool(row, "has_replay"), rate, custom, perfect, legacyId));
         }
         return result.ToArray();
     }

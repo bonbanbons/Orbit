@@ -1,3 +1,17 @@
+.settings #game-folders .local-toggle{margin:0;min-height:36px;cursor:pointer;font-size:var(--copy)}
+#auto-sync{margin:0;cursor:pointer}
+.folder-row{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;padding:16px 0;border-top:1px solid var(--line)}
+.folder-row>div:first-child{min-width:0}
+.folder-row strong{font-size:var(--copy);margin-right:12px}
+.folder-row span{font-size:var(--caption);font-weight:700;color:var(--teal)}
+.folder-row p{color:var(--sub);font-size:var(--label);overflow-wrap:anywhere;margin:4px 0 0}
+.folder-row>.row{flex-shrink:0}
+#folder-paths{border-bottom:1px solid var(--line)}
+#sync-status{margin:14px 0 0}
+@media(max-width:720px){
+ .folder-row{flex-direction:column;align-items:stretch}
+ .folder-row>.row{justify-content:space-between;flex-direction:row-reverse}
+}
 .replay-queue,.saved-review{margin:var(--gap) 0;padding:var(--pad);background:var(--panel);border-radius:var(--rad)}
 .replay-queue,.queue-actions,.storage-totals,.confirm-storage{flex-wrap:wrap;gap:12px 20px}
 .replay-queue h2,.storage-totals strong{font-size:var(--subtitle)}

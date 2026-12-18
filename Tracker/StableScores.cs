@@ -10,7 +10,7 @@ public static class StableScores
         "NF EZ TD HD HR SD DT RX HT NC FL AT SO AP PF K4 K5 K6 K7 K8 FI RD CN TP K9 CO K1 K3 K2 V2 MR".Split();
     static readonly long FirstYear = new DateTime(2007, 1, 1).Ticks;
 
-    public static IEnumerable<Play> Read(string root)
+    public static IEnumerable<Play> Read(string root,Action? unavailable=null)
     {
         using var rows = Scan(root).GetEnumerator();
         while (true)
@@ -20,7 +20,7 @@ public static class StableScores
             try { if (!rows.MoveNext()) yield break; }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or
                 ArgumentException or FormatException or NotSupportedException or System.Security.SecurityException)
-            { yield break; }
+            { unavailable?.Invoke();yield break; }
             yield return rows.Current;
         }
     }
@@ -67,10 +67,7 @@ public static class StableScores
                 Field(reader);
                 long ticks = reader.ReadInt64();
                 if (reader.ReadInt32() != -1) yield break;
-                // The old ID namespace differs from the modern osu! API. Leave
-                // Play.Id unset, so Archive merges by the same fingerprint as .osr.
-                if (version >= 20140721) reader.ReadInt64();
-                else if (version >= 20121008) reader.ReadInt32();
+                long legacyId = Replay.ReadLegacyId(reader, version);
                 if ((bits & (1 << 23)) != 0) reader.ReadDouble(); // Target Practice
 
                 int total = great + ok + meh + miss;
@@ -92,7 +89,7 @@ public static class StableScores
 
                 yield return new Play
                 {
-                    Source = "stable", Hash = md5, User = player, Date = new DateTimeOffset(ticks, TimeSpan.Zero),
+                    Source = "stable", LegacyId = legacyId, Hash = md5, User = player, Date = new DateTimeOffset(ticks, TimeSpan.Zero),
                     Great = great, Ok = ok, Meh = meh, Misses = miss, Passed = true, Combo = combo,
                     Perfect = perfect && miss == 0, Grade = grade, Mods = mods, Rate = Util.Rate(mods),
                     Accuracy = 100d * (300 * great + 100 * ok + 50 * meh) / (300 * total)

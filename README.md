@@ -30,6 +30,14 @@ Players never enter client credentials. The browser handles osu! authorization a
 
 [Report a problem](https://github.com/bonbanbons/Orbit/issues) without attaching credentials, private account information or raw replays. Developers should review the [osu! API terms](https://osu.ppy.sh/docs/index.html#terms-of-use) before operating a service.
 
+## Automatic sync
+
+Leave Orbit open or minimized. **Automatic sync** is on by default. Orbit scans on startup and watches for new scores, replays and beatmaps while you play. It waits briefly for writes to finish, retries busy files and checks again after missed notifications. You can use any screen. Closing Orbit stops the watcher.
+
+**Settings → Game folders** shows the detected paths. Orbit checks for clients running under your Windows account and session, remembered locations, moved lazer storage and standard installations. **Browse** pins a folder independently for each client. Choose the stable installation folder or the lazer data folder with `client.realm` and `files`. A disconnected drive keeps its selection. **Use automatic** restores detection. Turn off automatic sync to use **Sync now** on demand.
+
+Orbit analyzes local files before checking the connected account. It checks recent and top scores about every two minutes. Available online replays fill gaps when a local replay is missing or unreadable. If only the beatmap is missing, Orbit requests just that chart. A replay that arrives later can complete an existing score. Private or unavailable replays still need the original local files.
+
 ## What is measured
 
 - The library readers use a read-only snapshot of lazer's Realm database and direct stable file reads. Select the game root, not the Songs directory. Stable also uses its configured beatmap directory, scores.db, and cached no-mod star ratings where available. Drive links, junctions and unsupported database revisions can limit discovery. Manual uploads accept .osr, .osu and .osz. The import only reads difficulty files from map packs.
@@ -46,7 +54,7 @@ Players never enter client credentials. The browser handles osu! authorization a
 
 ## Replay downloads and storage
 
-Use **Sync data** to load your scores. In **Replay lab**, you can start or stop background analysis, open an individual replay, or filter for plays that are ready to watch. Leave Orbit open while the queue runs. To continue after closing, sync again or select **Download and analyze**. Orbit checks the player's ID and the beatmap checksum, then compares recorded presses and cursor positions with the targets. A matching local chart saves a network request. If osu! serves another chart revision, import the original .osu or .osz.
+In **Replay lab**, you can start or stop background analysis, open an individual replay, or filter for plays that are ready to watch. **Stop** pauses downloads for this session. Select **Download and analyze** to resume immediately. With automatic sync and replay downloads enabled, the next launch checks for missing files again. Orbit checks the player's ID and the beatmap checksum, then compares recorded presses and cursor positions with the targets. If osu! serves another chart revision, import the original .osu or .osz.
 
 The queue checks new scores first. It spaces out requests for [osu!'s separate replay download limit](https://github.com/ppy/osu-web/blob/master/config/osu.php#L34-L37). If osu! requests a cooldown, wait and restart from Replay lab. Unavailable plays can be retried manually. No new login permission is required.
 
@@ -56,9 +64,9 @@ The queue checks new scores first. It spaces out requests for [osu!'s separate r
 
 ## Privacy and limitations
 
-The local index, one backup, .osu files, .osr files and references to original backgrounds persist in `%LOCALAPPDATA%\Orbit\profile`. They are ordinary user-readable files. Windows DPAPI protects saved OAuth credentials. The game library and local data stay on the PC. Connecting authorizes direct calls to osu! for the requested profile, scores, charts and replays. Hosted login uses the publisher's service for authorization and token refresh. Clear history removes the Orbit library and login. Opening Orbit again can re-scan installed games. To remove all Orbit support files, quit and delete the Orbit application data folder. No account deletion or game changes are needed.
+The local index, one backup, .osu files, .osr files and references to original backgrounds persist in `%LOCALAPPDATA%\Orbit\profile`. They are ordinary user-readable files. Windows DPAPI protects saved OAuth credentials. The game library and local data stay on the PC. Connecting authorizes direct calls to osu! for the requested profile, scores, charts and replays. Hosted login uses the publisher's service for authorization and token refresh. Clear history removes the Orbit library and login and turns off automatic sync to keep the library empty. To remove all Orbit support files, quit and delete the Orbit application data folder. No account deletion or game changes are needed.
 
-The desktop app uses an internal service on IPv4 loopback and adds a private session header. Never expose this port to a network. Large collections need storage for chart and replay copies. The optional auto-scan checks local timestamps about once per minute when the overview or replay list is open. Use Sync data for online activity and folder changes. Online catalog searches send the selected star range, filters and any search words to osu!. The hosted service only handles authentication.
+The desktop app uses an internal service on IPv4 loopback and adds a private session header. Never expose this port to a network. Large collections need storage for chart and replay copies. Discovery reads game executable locations and folder settings locally. Online catalog searches send the selected star range, filters and any search words to osu!. The hosted service only handles authentication.
 
 ## Tests
 
