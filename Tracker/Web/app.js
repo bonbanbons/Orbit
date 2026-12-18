@@ -53,24 +53,26 @@ function compute(){
 async function load(){db=await request('state');compute();render()}
 function reset(){skillRequest++;catalogKey='';skillTerm='';skillMessage='';skillCursor=null;skillStars='auto';practiceGroup=null;search='';filter='all';viewLimit=25;detail=null;mapPage=0;mostPage=0;online=[];mode='suggested';drill=null;skill=focus.skill}
 function go(next){modal.close();reset();page=next;render();window.scrollTo(0,0);$('#content').focus({preventScroll:true})}
-function nav([id,label,icon]){return `<button aria-label="${label}" title="${label}" data-do="nav" data-val="${id}" ${page===id?'aria-current="page"':''}>${ico(icon,19)}<span>${label}</span></button>`}
+function nav([id,label,icon]){return `<button type="button" aria-label="${label}" title="${label}" data-do="nav" data-val="${id}" ${page===id?'aria-current="page"':''}>${ico(icon,19)}<span>${label}</span></button>`}
 function render(){
  cancelAnimationFrame(animation);if(!db)return;
  const title=pages.find(p=>p[0]===page)[1];
- const user=users.find(x=>x[0]===person)?.[1].name||'Local player';
- document.title=title+' · Orbit';
+ const user=users.find(x=>x[0]===person)?.[1].name||'Local';
+ document.title=title+' — Orbit';
  shell.innerHTML=`<aside>
-  <div class="brand"><img alt="" src="/logo.svg"><b>Orbit</b></div>
+  <button class="brand" type="button" data-do="nav" data-val="overview" aria-label="Orbit overview"><img width="42" height="42" alt="" src="/logo.svg"><b>Orbit</b></button>
+  <button type="button" id="menu-toggle" aria-controls="destinations" aria-expanded="false">Menu ${ico('chevron-down',16)}</button>
+  <div id="destinations">
   <nav aria-label="Main">${pages.slice(0,5).map(nav).join('')}</nav>
   <div class="railfoot">
-  ${db.hosted&&!db.connected?btn('hosted','Connect osu!','link','secondary accountBtn','aria-label="Connect osu!" title="Connect osu!"'):''}<section class="source"><span class="status ${plays.length||account?'on':''}"></span><strong>osu!standard</strong><p>${db.lazer&&db.stable?'lazer + stable':db.lazer?'osu!lazer':db.stable?'osu!stable':db.connected?'osu! account':'Local files'} · ${fmt(plays.length)} plays</p></section>
+  ${db.hosted&&!db.connected&&!(page==='overview'&&!plays.length)&&page!=='settings'?btn('hosted','Connect osu!','link','secondary accountBtn','aria-label="Connect osu!" title="Connect osu!"'):''}<section class="source"><strong>osu!standard</strong><p>${db.lazer&&db.stable?'lazer + stable':db.lazer?'osu!lazer':db.stable?'osu!stable':db.connected?'osu! account':'Local files'}<br>${fmt(plays.length)} plays</p></section>
   <nav aria-label="Resources">${pages.slice(5).map(nav).join('')}</nav>
-  <button class="profile" aria-label="Choose player profile" title="Choose player profile" data-do="profile"><span class="avatar">${esc(user.slice(0,1).toUpperCase())}</span><span><strong>${esc(user)}</strong><small>${account?(db.connected?'Connected':'Offline'):'Local profile'}</small></span>${ico('chevrons-up-down',16)}</button>
-  </div></aside>
+  <button type="button" class="profile" aria-label="Choose player profile, ${esc(user)}" title="Choose player profile" data-do="profile"><span class="avatar">${esc(user.slice(0,1).toUpperCase())}</span><span><strong>${esc(user)}</strong><small>${account?(db.connected?'Connected':'Offline'):'Local profile'}</small></span>${ico('chevrons-up-down',16)}</button>
+  </div></div></aside>
   <main id="content" tabindex="-1">
    <header><h1>${title}</h1><div class="row tools">
-   ${page==='overview'?choices('range','Displayed plays',[[10,'Last 10 plays'],[30,'Last 30 plays'],[100,'Last 100 plays'],[0,'All plays']],limit):''}
-   ${btn('import','Import','upload','secondary')}${btn('sync','Sync data','refresh-cw','primary')}</div></header>
+   ${page==='overview'&&plays.length?choices('range','Displayed plays',[[10,'Last 10 plays'],[30,'Last 30 plays'],[100,'Last 100 plays'],[0,'All plays']],limit):''}
+   ${btn('import','Import','upload','secondary')}${btn('sync','Sync data','refresh-cw','secondary')}</div></header>
    ${db.notices.length?'<div class="note">'+esc(db.notices.join(' '))+'</div>':''}
    ${({overview,plays:replayLab,maps:beatmaps,pp:ppView,training,settings,guide})[page]()}
   </main>`;
@@ -83,14 +85,14 @@ function render(){
 function popup(title,html){modal.innerHTML=`<div class="row spread"><h2 id="dialog-title">${title}</h2>${btn('close', '', 'x','plain','aria-label="Close"')}</div>${html}`;if(!modal.open)modal.showModal()}
 function cover(m){return m.hasCover?`<span class="cover" style="background-image:url('/cover/${m.hash}')"></span>`:'<span class="cover">'+ico('music-2')+'</span>'}
 function grade(p){const g=esc(p.grade.replace(/^X/,'SS'));return `<i class="grade g${g[0]}">${g}</i>`}
-function song(m,sub){return `<span class="song">${cover(m)}<span class="clip"><strong>${esc(m.title)}</strong><small>${sub||esc(m.artist)+' · '+esc(m.version)}</small></span></span>`}
+function song(m,sub){return `<span class="song">${cover(m)}<span class="clip" title="${esc(m.title)} [${esc(m.version)}]"><strong>${esc(m.title)}</strong><small>${sub||esc(m.artist)+' ['+esc(m.version)+']'}</small></span></span>`}
 function empty(title,body,actions=''){return `<div class="empty"><div class="badge">${ico('scan-line',27)}</div><h2>${title}</h2><p>${body}</p><div class="row center">${actions}</div></div>`}
 function playsTable(rows,short=false){
  if(!rows.length)return empty('No matching plays','Try a different search or filter.');
- return `<div class="tablebox"><table><thead><tr><th>Map</th><th>Grade</th><th>Accuracy</th>${short?'':'<th>Mods</th><th>Combo</th>'}<th>Misses</th>${short?'':'<th>pp</th><th>Replay</th>'}<th>Played</th><th aria-label="View"></th></tr></thead><tbody>
- ${rows.map(p=>{const m=model(p);return `<tr data-do="replay" data-val="${p.key}"><td><button type="button" class="plain">${song(m,esc(m.version)+(m.stars?' · '+fmt(m.stars,2)+' ★':''))}</button></td><td>${grade(p)}</td><td>${pct(p.accuracy)}</td>${short?'':'<td>'+esc(modText(p))+'</td><td>'+fmt(p.combo)+'×</td>'}<td>${p.misses}</td>${short?'':'<td>'+fmt(p.pp,1)+'</td><td>'+(p.analysis?'Analyzed':p.hasFile?'Saved':p.onlineReplay?'Online':'Score only')+'</td>'}<td title="${esc(full(p.date))}">${ago(p.date)}</td><td>${ico('chevron-right',15)}</td></tr>`}).join('')}</tbody></table></div>`;
+ return `<div class="tablebox"><table aria-label="${short?'Recent plays':'Play history'}"><thead><tr><th>Map</th><th>Grade</th><th>Accuracy</th>${short?'':'<th>Mods</th><th>Combo</th>'}<th>Misses</th>${short?'':'<th>pp</th><th>Replay</th>'}<th>Played</th><th aria-label="View"></th></tr></thead><tbody>
+ ${rows.map(p=>{const m=model(p);return `<tr data-do="replay" data-val="${p.key}"><td><button type="button" class="plain">${song(m,esc(m.version)+(m.stars?'  '+fmt(m.stars,2)+' ★':''))}</button></td><td>${grade(p)}</td><td>${pct(p.accuracy)}</td>${short?'':'<td>'+esc(modText(p))+'</td><td>'+fmt(p.combo)+'×</td>'}<td>${p.misses}</td>${short?'':'<td>'+fmt(p.pp,1)+'</td><td>'+(p.analysis?'Analyzed':p.hasFile?'Saved':p.onlineReplay?'Online':'Score only')+'</td>'}<td title="${esc(full(p.date))}">${ago(p.date)}</td><td>${ico('chevron-right',15)}</td></tr>`}).join('')}</tbody></table></div>`;
 }
-function pathLine(values,w,h,pad=0,lo=Math.min(...values),hi=Math.max(...values)){
+function pathLine(values,w,h,pad=0,lo=values.reduce((a,b)=>Math.min(a,b),Infinity),hi=values.reduce((a,b)=>Math.max(a,b),-Infinity)){
  const pts=values.map((v,i)=>[values.length===1?w/2:i*w/(values.length-1),pad+(h-2*pad)*(hi===lo?.5:(hi-v)/(hi-lo))]);
  let d='M'+pts[0]?.join(',');
  for(let i=1;i<pts.length;i++){
@@ -99,32 +101,52 @@ function pathLine(values,w,h,pad=0,lo=Math.min(...values),hi=Math.max(...values)
  }
  return {d,pts};
 }
-function stat(title,value,icon,color,series,unit=''){
- const values=series.filter(v=>v!=null).reverse().slice(-18);
+function stat(title,value,series,unit=''){
+ const samples=series.filter(Number.isFinite).reverse();
+ const values=samples.length<=64?samples:Array.from({length:64},(_,i)=>samples[Math.round(i*(samples.length-1)/63)]);
  const {d}=pathLine(values,100,33,3);
- return `<article class="stat" style="--color:${color}"><div class="row">${ico(icon,17)}${title}</div><div class="row spread"><b>${value}<em>${unit}</em></b>${values.length>1?`<svg viewBox="0 0 101 34" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>`:''}</div></article>`;
+ return `<article class="stat"><div class="row">${title}</div><div class="row spread"><b>${value}<em>${unit}</em></b>${values.length>1?`<svg viewBox="0 0 101 34" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`:''}</div></article>`;
 }
 function art(){
- const rings=Array.from({length:26},(_,i)=>`<ellipse cx="${329+i*2}" cy="${52-i*1.5}" rx="${61+i*6.5}" ry="${28+i*5}" transform="rotate(-38 329 52)" fill="none" stroke="#ede7ff" stroke-opacity="${.58-i*.018}" stroke-width=".85"/>`).join('');
- return `<svg class="art" viewBox="0 0 400 240" aria-hidden="true">${rings}<g transform="translate(0 8)"><path d="M224 113L287 43L359 91" stroke="#352365" stroke-width="3" stroke-dasharray="3 7" stroke-linecap="round" fill="none"/>${[[224,113,24],[287,43,29],[359,91,22]].map(([x,y,r],i)=>`<g transform="translate(${x} ${y})"><circle r="${r+4}" stroke="#f3efff" stroke-width="2" fill="none"/><circle r="${r}" fill="${i===1?'#d3fa83':'#251e3f'}"/><text y="7" text-anchor="middle" font-weight="700" font-size="21" fill="${i===1?'#151123':'#efeaff'}">${i+1}</text></g>`).join('')}<circle cx="287" cy="43" r="46" stroke="#f3efff" fill="none" opacity=".7"/></g></svg>`;
+ const targets=[[34,85,23],[105,38,26],[176,89,22]];
+ return `<svg class="art" viewBox="0 -11 210 141" aria-hidden="true">
+  <path d="M34 85 105 38 176 89" fill="none" stroke="currentColor" stroke-width="3" stroke-dasharray="1 8" stroke-linecap="round"/>
+  <g fill="none" stroke="var(--white)" stroke-width="1.6">
+    <circle cx="105" cy="38" r="38" stroke-opacity=".8"/><circle cx="105" cy="38" r="48" stroke-opacity=".45"/>
+  </g>
+  ${targets.map(([x,y,r],i)=>`<g transform="translate(${x} ${y})"><circle r="${r+3}" stroke="var(--white)" stroke-width="3" fill="none"/><circle r="${r}" fill="${i===1?'var(--lime)':'var(--deep)'}"/><text y="7" text-anchor="middle" font-size="21" font-weight="700" fill="${i===1?'var(--deep)':'var(--white)'}">${i+1}</text></g>`).join('')}</svg>`;
 }
-function skillList(items){return `<div class="skills">${items.map((s,i)=>`<button data-do="skill" data-val="${s.skill}" title="Inspect ${s.skill}" style="--color:${['#c6f67a','#ba9aff','#7ddbd4','#f8bb77','#ff87a1','#8db4ff'][i]}">${ico(icons[s.skill],17)}<span>${s.skill}</span><span class="bar"><i style="width:${s.rate||0}%"></i></span><b>${s.rate==null?'—':fmt(s.rate,1)+'%'}</b></button>`).join('')}</div>`}
+function skillList(items){return `<div class="skills">${items.map(s=>`<button type="button" data-do="skill" data-val="${s.skill}" title="Inspect ${s.skill}" class="${s.skill===focus.skill&&s.rate!=null?'priority':''}">${ico(icons[s.skill],17)}<span>${s.skill}</span><span class="bar"><i style="width:${s.rate||0}%"></i></span><b>${s.rate==null?'—':fmt(s.rate,1)+'%'}</b></button>`).join('')}</div>`}
+function practiceCard(studio=false){
+ const name=studio?skill:focus.skill;
+ const opportunities=focus.notes-focus.clean;
+ const details=!focus.notes?'Import a replay to set your first practice goal.':
+   opportunities?`<strong>${fmt(opportunities)} of ${fmt(focus.notes)}</strong> ${patternText[name]} had no on-target press in the 300 window.`:
+   `All ${fmt(focus.notes)} ${patternText[name]} landed in the 300 timing window.`;
+ return `<section class="card focus">
+    <div class="row spread"><div class="focus-label">${ico(studio?'audio-lines':'crosshair',17)}${studio?'Practice pack':'Practice focus'}</div>
+     <span class="focus-count">${studio?'3 difficulties':focus.samples?fmt(focus.samples)+(focus.samples===1?' replay':' replays'):''}</span></div>
+    <div class="focus-main"><h2>${name}</h2>${art()}</div>
+    ${studio?'<p id="studio-summary"></p>':'<p>'+details+'</p>'}
+    ${studio?btn('generate','Save practice pack (.osz)','download','dark'):btn('train','Build training map','audio-lines','dark','data-val="'+name+'"')}
+ </section>`;
+}
 function overview(){
- if(!plays.length)return `<section class="card welcome">${art()}<h2>Find your next practice goal</h2><p>Scan osu!lazer and stable on this PC or drop in a replay and its matching beatmap. Your history stays on this device.</p><div class="row">${btn('scan','Scan both clients','folder-sync','primary')}${db.hosted&&!db.connected?btn('hosted','Connect osu!','link','secondary'):btn('nav','Account & folders','settings-2','secondary','data-val="settings"')}</div></section><section class="card pad"><h2>Try a practice map</h2><p>You can generate a local map with a tempo and skill of your choice before importing your first score.</p>${btn('nav','Open training studio','crosshair','secondary','data-val="training"')}</section>`;
+ if(!plays.length)return `<section class="card welcome">${art()}<h2>Find your next practice goal</h2><p>${db.hosted&&!db.connected?'Connect your account to sync scores and available replays, or scan osu!lazer and stable on this PC.':'Scan osu!lazer and stable on this PC or drop in a replay and its matching beatmap.'} Your history stays on this device.</p><div class="row">${db.hosted&&!db.connected?btn('hosted','Connect osu!','link','primary')+btn('scan','Scan both clients','folder-sync','secondary'):btn('scan','Scan both clients','folder-sync','primary')+btn('nav','Account & folders','settings-2','secondary','data-val="settings"')}</div></section><section class="card pad"><h2>Try a practice map</h2><p>You can generate a local map with a tempo and skill of your choice before importing your first score.</p>${btn('nav','Open training studio','crosshair','secondary','data-val="training"')}</section>`;
  const acc=range.map(p=>p.accuracy),miss=range.map(p=>p.misses),ur=range.map(p=>p.analysis?.ur).filter(x=>x!=null),combo=range.map(p=>p.combo);
- const count=range.filter(measured).length;
+ const count=range.filter(p=>measured(p)&&!assisted(p)).length;
  return `${account?profileStats():''}
- <div class="stats">
-  ${stat('Avg. accuracy',fmt(mean(acc),2),'target','#ccf87b',acc,'%')}
-  ${stat('Avg. misses',fmt(mean(miss),1),'circle-dot','#ff97af',miss)}
-  ${stat('Best combo',fmt(Math.max(...combo)),'zap','#ffca7d',combo,'×')}
-  ${stat('Unstable rate',fmt(mean(ur),1),'activity','#bc9aff',ur,'')}
+ <div class="stats card">
+  ${stat('Avg. accuracy',fmt(mean(acc),2),acc,'%')}
+  ${stat('Avg. misses',fmt(mean(miss),1),miss)}
+  ${stat('Best combo',fmt(combo.reduce((best,v)=>Math.max(best,v),0)),combo,'×')}
+  ${stat('Unstable rate',fmt(mean(ur),1),ur)}
  </div>
  <div class="grid">
  <section class="card chart"><div class="spread row"><h2>Performance</h2>${choices('metric','Chart metric',['Accuracy','Misses','Combo','UR','pp',...(account?['Global rank','Total pp']:[])].map(x=>[x,x]),metric)}</div><div id="graph">${drawGraph()}</div></section>
- <section class="card focus">${art()}<div class="focus-label">${ico('crosshair',16)} Practice focus</div><h2>${focus.skill}</h2><p>${focus.notes?fmt(focus.notes-focus.clean)+' of '+fmt(focus.notes)+' '+patternText[focus.skill]+' fell outside the 300 window or had no matching press across '+focus.samples+' plays.':'Import replays to tailor this starter drill to your play.'}</p>${btn('train','Build training map','wand-sparkles','dark','data-val="'+focus.skill+'"')}</section>
- <section class="card recent"><div class="row spread cardhead"><h2>Recent plays</h2>${btn('nav','View all '+ico('arrow-right',15),'','plain more','data-val="plays"')}</div>${playsTable(range.slice(0,6),true)}</section>
- <section class="card pad"><div class="row spread"><h2>Skill breakdown</h2>${btn('helpSkills','','info','plain','aria-label="About these estimates"')}</div><p class="caption">300 window · ${fmt(count)} analyzed replays</p>${skillList(skills)}<div class="footline">${btn('nav','Find practice maps '+ico('arrow-right',16),'','plain more','data-val="maps"')}</div></section>
+ ${practiceCard()}
+ <section class="recent"><div class="row spread cardhead"><h2>Recent plays</h2>${btn('nav','View all plays','','plain more','data-val="plays"')}</div>${playsTable(range.slice(0,6),true)}</section>
+ <section class="breakdown"><div class="row spread"><h2>Skill breakdown</h2>${btn('helpSkills','','info','plain','aria-label="About these estimates"')}</div><p class="caption">300 window across ${fmt(count)} ${count===1?'replay':'replays'}</p>${skillList(skills)}<div class="footline">${btn('nav','Find practice maps','','plain more','data-val="maps"')}</div></section>
  </div>${repeatReview(range)}`;
 }
 function repeatReview(values,pin=null){
@@ -147,38 +169,62 @@ function repeatReview(values,pin=null){
  ${btn('repeat','Train '+target.skill.toLowerCase(),'crosshair','secondary','data-val="'+sample[0].key+'"')}</div>
  <p class="caption">Changes compare the latest ${take} with the first ${take} of these attempts. ${target.notes?fmt(target.clean)+' of '+fmt(target.notes)+' '+patternText[target.skill]+' were inside the 300 window.':'Add replays for input details.'}</p></section>`;
 }
-function profileStats(){return `<section class="account row spread"><strong>${esc(account.username)}</strong><span>${fmt(account.pp,1)} pp</span><span>Global ${account.globalRank?'#'+fmt(account.globalRank):'—'}</span><span>${esc(account.country)} ${account.countryRank?'#'+fmt(account.countryRank):'—'}</span><span>${pct(account.accuracy)} overall</span><span>${fmt(account.playCount)} plays</span></section>`}
+function profileStats(){
+ return `<section class="account" aria-label="osu! profile">
+   <strong>${esc(account.username)}</strong><span><b>${fmt(account.pp,1)}</b> pp</span>
+   <span>Global <b>${account.globalRank?'#'+fmt(account.globalRank):'—'}</b></span>
+   <span>${esc(account.country)} <b>${account.countryRank?'#'+fmt(account.countryRank):'—'}</b></span>
+   <span><b>${pct(account.accuracy)}</b> overall</span><span><b>${fmt(account.playCount)}</b> plays</span></section>`;
+}
 function drawGraph(){
- const hist=metric==='Global rank';
- graph=hist?account.rankHistory.map((v,i,a)=>({v:v||null,label:'Day '+(i+1)})):metric==='Total pp'?db.history.map(h=>({v:h.pp,label:shortDate(h.date)})):range.slice().reverse().map((p,i)=>({v:({Accuracy:p.accuracy,Misses:p.misses,Combo:p.combo,UR:p.analysis?.ur,pp:p.pp})[metric],label:shortDate(p.date),p}));
- graph=graph.filter(x=>x.v!=null);
+ const hist=metric==='Global rank',accuracy=metric==='Accuracy';
+ const byPlay=!hist&&metric!=='Total pp';
+ graph=hist?account.rankHistory.map((v,i)=>({v:v||null,label:'Day '+(i+1)})):metric==='Total pp'?db.history.map(h=>({v:h.pp,label:shortDate(h.date)})):range.slice().reverse().map((p,i)=>({v:({Accuracy:p.accuracy,Misses:p.misses,Combo:p.combo,UR:p.analysis?.ur,pp:p.pp})[metric],label:shortDate(p.date),p,attempt:i+1}));
+ graph=graph.filter(x=>Number.isFinite(x.v));
  if(!graph.length)return '<div class="empty"><p>'+(metric==='pp'?'Sync an account to see pp for eligible scores.':'No measurements yet for this selection.')+'</p></div>';
- const a=graph.map(x=>x.v),diff=Math.max(...a)-Math.min(...a),step=Math.max(metric==='Accuracy'?1:1,Math.ceil(diff/4));
- const low=Math.max(0,Math.floor(Math.min(...a))-(diff===0?2:0)),high=Math.max(low+4,Math.ceil(Math.max(...a)),low+step*4);
- const {d,pts}=pathLine(a,700,168,0,hist?high:low,hist?low:high);
+ const a=graph.map(x=>x.v),min=a.reduce((x,y)=>Math.min(x,y)),max=a.reduce((x,y)=>Math.max(x,y));
+ const step=Math.max(1,Math.ceil((Math.ceil(max)-Math.floor(min))/4));
+ let low=Math.max(hist?1:0,Math.floor(min)-(min===max?2:0));
+ if(accuracy)low=Math.min(low,100-4*step);
+ const high=low+4*step;
+ const {pts}=pathLine(a,700,168,0,hist?high:low,hist?low:high);
  const ix=pts.length-1;
- return `<div class="plot" tabindex="0" role="group" aria-label="${metric} history, use arrow keys to inspect values">
- ${[0,1,2,3,4].map(i=>`<div class="tick" style="top:${i*25}%"><span>${fmt(hist?low+(high-low)*i/4:high-(high-low)*i/4)}${metric==='Accuracy'?'%':''}</span></div>`).join('')}
- <svg viewBox="0 0 700 168" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="area" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#c7f881" stop-opacity=".25"/><stop offset="1" stop-color="#c7f881" stop-opacity=".01"/></linearGradient></defs>
- <path d="${d} L700 168 L0 168Z" fill="url(#area)"/><path d="${d}" stroke="#c7f881" stroke-width="2.5" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round" fill="none"/></svg>
+ const labels=[...new Set(Array.from({length:Math.min(byPlay?5:4,graph.length)},(_,i)=>Math.round(i*ix/Math.max(1,Math.min(byPlay?4:3,ix)))))];
+ const ticks=Array.from({length:5},(_,i)=>fmt(hist?low+i*step:high-i*step)+(accuracy?'%':''));
+ const description=byPlay?'Play number, oldest first'+(graph.length<range.length?' ('+fmt(graph.length)+' measured)':''):hist?'Daily global rank':'Profile sync date';
+ graph.forEach((entry,i)=>{entry.point=pts[i];entry.value=accuracy?pct(entry.v):fmt(entry.v,metric==='UR'||metric.endsWith('pp')?1:0)});
+ return `<div class="plot" style="--scale:${Math.max(...ticks.map(t=>t.length))}ch" tabindex="0" role="group" aria-label="${metric} history. ${description}. Latest value ${graph[ix].value}. Use arrow keys to inspect values.">
+ ${ticks.map((v,i)=>`<div class="tick" style="top:${i*25}%"><span>${v}</span></div>`).join('')}
+ <svg viewBox="0 0 700 168" preserveAspectRatio="none" aria-hidden="true">${ix?`<polyline points="${pts.map(p=>p.join(',')).join(' ')}" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round" fill="none"/>`:''}</svg>
  <div id="spot" style="left:${pts[ix][0]/7}%;top:${pts[ix][1]/1.68}%"></div><output id="tip" aria-live="polite" hidden></output>
- <div class="labels">${[...new Set(Array.from({length:Math.min(6,graph.length)},(_,i)=>Math.round(i*ix/Math.max(1,Math.min(5,ix)))))].map(i=>'<span>'+(graph[i].p?'#'+(i+1):graph[i].label)+'</span>').join('')}</div></div>`;
+ <div class="labels">${labels.map(i=>`<span style="left:${pts[i][0]/7}%">${byPlay?'#'+graph[i].attempt:graph[i].label}</span>`).join('')}</div></div>
+ <div class="chart-caption">${description}</div>`;
 }
 function attachGraph(){
  const area=$('.plot');if(!area)return;
  const tip=$('#tip'),spot=$('#spot'),start=spot.style.cssText,len=graph.length;
  let cursor=len-1;
  function show(i){
-    cursor=clamp(i,0,len-1);const entry=graph[cursor],p=entry.p;
-    const point=area.querySelector('path[stroke]').getAttribute('d').split(' C')[cursor].split(' ').at(-1).replace('M','').split(',');
-    spot.style.left=point[0]/7+'%';spot.style.top=point[1]/1.68+'%';
-    tip.hidden=false;tip.style.left=clamp(point[0]/7,16,82)+'%';tip.style.top=clamp(point[1]/1.68-35,0,59)+'%';
-    tip.textContent=(p?'#'+(cursor+1)+' '+model(p).title+' · ':'')+entry.label+' · '+(metric==='Accuracy'?pct(entry.v):fmt(entry.v,metric==='UR'||metric.endsWith('pp')?1:0));
+    cursor=clamp(i,0,len-1);
+    const {point,p,attempt,label,value}=graph[cursor];
+    const x=point[0]/7,y=point[1]/1.68;
+    spot.style.left=x+'%';spot.style.top=y+'%';
+    tip.textContent=(p?'Play '+attempt+', '+model(p).title+' ('+label+')':label)+' — '+value;
+    tip.hidden=false;
+    const margin=tip.offsetWidth/2;
+    tip.style.left=clamp(x*area.clientWidth/100,margin,area.clientWidth-margin)+'px';
+    tip.style.top=clamp(y*area.clientHeight/100+(y>50?-tip.offsetHeight-10:10),0,Math.max(0,area.clientHeight-tip.offsetHeight))+'px';
  }
+ function hide(){tip.hidden=true;spot.style.cssText=start}
  area.onpointermove=e=>show(Math.round((e.clientX-area.getBoundingClientRect().left)/area.clientWidth*(len-1)));
- area.onpointerleave=area.onblur=()=>{tip.hidden=true;spot.style.cssText=start};
+ area.onpointerleave=()=>{if(document.activeElement!==area)hide()};
+ area.onblur=hide;
  area.onfocus=()=>show(cursor);
- area.onkeydown=e=>{if(['ArrowRight','ArrowLeft'].includes(e.key)){e.preventDefault();show(cursor+(e.key==='ArrowRight'?1:-1))}};
+ area.onkeydown=e=>{
+   if(e.key==='Escape'){hide();return}
+   const next={ArrowRight:cursor+1,ArrowLeft:cursor-1,Home:0,End:len-1}[e.key];
+   if(Number.isInteger(next)){e.preventDefault();show(next)}
+ };
 }
 
 function searchField(placeholder){return `<label class="search">${ico('search',17)}<input type="search" id="search" aria-label="${placeholder}" value="${esc(search)}" placeholder="${placeholder}"></label>`}
@@ -225,6 +271,8 @@ async function openReplay(p){
  <p>${esc(advice[group])}</p>${btn('train','Train '+group.toLowerCase(),'crosshair','primary','data-val="'+group+'" data-play="'+p.key+'"')}</section></div>
  <section class="card pad"><h2>Pattern estimates</h2>${skillList(skillProfile([p]))}</section>`;
  const ctx=$('#field').getContext('2d'),slider=$('#scrub');
+ const style=getComputedStyle(document.documentElement),token=name=>style.getPropertyValue('--'+name).trim();
+ const palette=Object.fromEntries(['lime','danger','teal','ink','trail','white','body'].map(name=>[name,token(name)]));
  ctx.scale(2,2);
  function index(list,t){let lo=0,hi=list.length;while(lo<hi){const mid=(lo+hi)>>1;if(list[mid].t<=t)lo=mid+1;else hi=mid}return lo}
  const circle=(x,y,r,color,fill=false)=>{ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.strokeStyle=ctx.fillStyle=color;fill?ctx.fill():ctx.stroke()};
@@ -234,15 +282,15 @@ async function openReplay(p){
    let recent;
    for(let j=hi-1;j>=lo;j--){
      const h=hits[j],gap=h.t-t;
-     const color=gap<0?h.outcome==='Clean'?'#cbf789':'#ff8da6':h.type===2?'#c0a0ff':'#e0e7ff';
+     const color=gap<0?h.outcome==='Clean'?palette.lime:palette.danger:h.type===2?palette.teal:palette.ink;
      ctx.globalAlpha=clamp((850-gap)/200,.1,.95);
      circle(h.x,h.y,radius,color+'33',true);circle(h.x,h.y,radius,color);
      if(gap>0)circle(h.x,h.y,radius*(1+gap/400),color);
-     ctx.textAlign='center';ctx.fillStyle=color;ctx.font='bold 14px Manrope';ctx.fillText(h.type===2?'S':j+1,h.x,h.y+5);
+     ctx.textAlign='center';ctx.fillStyle=color;ctx.font='700 14px '+palette.body;ctx.fillText(h.type===2?'S':j+1,h.x,h.y+5);
      if(gap<=0&&!recent)recent=h;
    }
-   ctx.globalAlpha=1;for(let j=Math.max(0,i-12);j<=i;j++){const f=frames[j];circle(f.x,f.y,Math.max(1,6-(i-j)*.45),'#cefa72aa',true)}
-   if(i>=0){const f=frames[i];circle(f.x,f.y,f.keys?9:6,'#cefa72',true);circle(f.x,f.y,10,'#ffffff')}
+   ctx.globalAlpha=1;for(let j=Math.max(0,i-12);j<=i;j++){const f=frames[j];circle(f.x,f.y,Math.max(1,6-(i-j)*.45),palette.trail,true)}
+   if(i>=0){const f=frames[i];circle(f.x,f.y,f.keys?9:6,palette.lime,true);circle(f.x,f.y,10,palette.white)}
    $('#timer').value=sec(t)+' / '+sec(end);
    const last=recent||hits[index(hits,t)-1];$('#event').textContent=last?last.kind+' · '+last.outcome+(last.offset==null?'':' · '+fmt(last.offset,1)+' ms'):'Lead-in';
  }
@@ -349,7 +397,7 @@ function mapsList(){
 function training(){
  const evidence=practiceGroup||(detail?[selected()]:plays);
  drill=drill||targets(evidence,db.maps,skill);
- const r=(id,name,min,max,step=1)=>`<label class="control"><span>${name}<output id="v-${id}">${drill[id]}</output></span><input id="d-${id}" type="range" min="${min}" max="${max}" step="${step}" value="${drill[id]}"></label>`;
+ const r=(id,name,min,max,step=1)=>`<div class="control"><div class="row spread"><label for="d-${id}">${name}</label><output for="d-${id}" id="v-${id}">${drill[id]}</output></div><input id="d-${id}" type="range" min="${min}" max="${max}" step="${step}" value="${drill[id]}"></div>`;
  return `<div class="grid studio"><section class="card pad"><div class="row spread"><h2>Practice settings</h2>${btn('reset','Reset','rotate-ccw','plain more')}</div>
  <div class="chips">${skillNames.map(s=>tab('choose',s,ico(icons[s])+s,s===skill)).join('')}</div>
  <p>${drill.evidence?'Based on '+drill.evidence+' relevant '+(drill.evidence===1?'replay':'replays')+' at about '+drill.base+' BPM. Starting at '+Math.round(drill.factor*100)+'% of that tempo.':'Starting with '+(plays.length?'your recent map settings':'a beginner preset')+'. Adjust the tempo to a comfortable pace.'}</p>
@@ -357,12 +405,12 @@ function training(){
  ${r('bpm','Tempo (BPM)',70,240)}${skill==='Jumps'?r('spacing','Jump spacing (px)',90,280):''}
  ${r('ar','Approach rate',1,10,.5)}${r('od','Overall difficulty',1,10,.5)}${r('cs','Circle size',2,7,.5)}
  <div class="row spread"><strong>Length</strong>${choices('bars','Drill length',[8,16,24,32].map(n=>[n,n+' bars']),drill.bars)}</div>
- </section><section><article class="card focus">${art()}<div class="focus-label">${ico('audio-lines',17)} Practice pack</div><h2>${skill}</h2><p id="studio-summary"></p>${btn('generate','Download .osz','download','dark')}</article>
+ </section><section>${practiceCard(true)}
  <article class="card pad"><h2>How to practice</h2><p>${advice[skill]}</p><p>Open the pack in stable or lazer. Play <b>Warmup</b>, then <b>Focus</b>. Try <b>Push</b> when you can repeat a clean pass.</p><p>Each pack has an original beat, a two-bar count-in and three unranked difficulties. Sync after playing to compare results.</p></article></section></div>`;
 }
 function updateStudio(){
  for(const key of ['bpm','ar','od','cs','spacing']){const el=$('#d-'+key);if(el){drill[key]=+el.value;$('#v-'+key).value=el.value}}
- drill.bars=+$('#bars').value;$('#studio-summary').textContent=drill.bpm+' BPM · '+drill.bars+' bars · '+Math.round((drill.bars+2)*240/drill.bpm)+' seconds including count-in';
+ drill.bars=+$('#bars').value;$('#studio-summary').textContent=drill.bars+' bars at '+drill.bpm+' BPM.\n'+Math.round((drill.bars+2)*240/drill.bpm)+' seconds including the count-in.';
 }
 
 function settings(){
@@ -374,8 +422,8 @@ function settings(){
  <p class="caption">Sync reads up to 100 plays from the last 24 hours and 200 top scores. Each sync tries up to three new public replays. Get individual replays in Replay lab or older scores in Beatmaps → Most played. osu! may have only some of your plays.</p>
  </section>
  <section class="card pad"><h2>Game folders</h2><p><label class="local-toggle"><input type="checkbox" id="watch" ${localStorage.getItem('watch')==='1'?'checked':''}> Check for new local scores while Orbit is open</label></p><p>Orbit reads a copy of lazer’s database and scans stable’s Songs, Replays and Data/r. It does not change your game. Leave a field empty for automatic detection.</p>
- <form id="folders"><label>osu!lazer · folder with client.realm<input name="lazer" placeholder="Auto-detect" value="${esc(db.lazer)}"></label>
- <label>osu!stable · game folder<input name="stable" placeholder="Auto-detect" value="${esc(db.stable)}"></label><button class="btn secondary">${ico('folder-open',17)} Save and scan</button></form>
+ <form id="folders"><label>osu!lazer folder (contains client.realm)<input name="lazer" placeholder="Auto-detect" value="${esc(db.lazer)}"></label>
+ <label>osu!stable game folder<input name="stable" placeholder="Auto-detect" value="${esc(db.stable)}"></label><button type="submit" class="btn secondary">${ico('folder-open',17)} Save and scan</button></form>
  <p class="caption">${fmt(Object.keys(db.maps).length)} charts · ${fmt(db.plays.length)} scores · ${fmt(db.plays.filter(p=>p.hasFile).length)} replay files on this PC. ${db.lastScan?'Last scanned '+esc(full(db.lastScan)):''}</p></section>
  <section class="card pad"><h2>Local data</h2><p>Orbit saves your scores, charts, replay files and estimates under <code>%LOCALAPPDATA%\\Orbit\\profile</code>. A sync keeps older plays. Account credentials are encrypted for this Windows user. The local library is readable by anyone with access to your Windows profile.</p><p>Disconnecting removes the login. Clear history also deletes your local Orbit data and settings. Your osu! files are untouched.</p><div class="row">${btn('clear','Clear history','trash-2','secondary danger')}${btn('quit','Quit Orbit','log-out','secondary')}</div></section></div>`;
 }
@@ -392,7 +440,7 @@ function guide(){
 function explain(){return `<p>Each bar is the share of matching pattern targets with a keypress inside the circle and the 300 timing window. Missing presses count against it. A dash means no sample. These are coaching estimates, not official judgements or player percentiles.</p>
 <p>Orbit looks for slider heads, jumps of at least 155 pixels within 560 ms, fast groups of 5–9 notes or streams of 10+ with gaps up to 156 ms (tempo adjusted on Orbit drills), and changes in rhythm. Timing covers other notes. Slider tails, ticks, stacking, note lock, spinners and unusual mods can make the replay differ from the result screen.</p>
 <p>The suggested focus favors recurring errors across at least two plays and 24 targets, discounting small samples. With less data Orbit starts with your most common pattern.</p>`}
-function importDialog(){popup('Import files',`<div class="drop">${ico('upload',28)}<b>Drop your files here</b><span>.osr replay · .osu beatmap · .osz pack</span>${btn('pick','Choose files','folder-open','primary')}</div><p>For a replay, include its original beatmap if it isn’t already in your library. Orbit matches files by checksum. Add up to 500 files and 120 MB at once.</p>${btn('scan','Scan installed games','folder-sync','secondary')}`)}
+function importDialog(){popup('Import files',`<div class="drop">${ico('upload',28)}<b>Drop your files here</b><span>.osr replay, .osu beatmap or .osz pack</span>${btn('pick','Choose files','folder-open','primary')}</div><p>For a replay, include its original beatmap if it isn’t already in your library. Orbit matches files by checksum. Add up to 500 files and 120 MB at once.</p>${btn('scan','Scan installed games','folder-sync','secondary')}`)}
 async function addFiles(files){
  if(!files.length)return;
  if(files.length>500||files.reduce((n,f)=>n+f.size,0)>120*1024*1024){modal.close();return notice('Choose at most 500 files totaling 120 MB.',true)}
@@ -438,8 +486,22 @@ async function onlineSearch(){
     viewLimit=25;render();notice(online.length+' standard maps found.');
  })
 }
-function navigateDrill(kind,key){reset();page='training';skill=kind;detail=key||null;render();window.scrollTo(0,0)}
+function navigateDrill(kind,key){reset();page='training';skill=kind;detail=key||null;render();window.scrollTo(0,0);$('#content').focus({preventScroll:true})}
+function closeMenu(restore=false){
+ const toggle=$('#menu-toggle');
+ if(toggle?.getAttribute('aria-expanded')!=='true')return;
+ toggle.setAttribute('aria-expanded','false');
+ if(restore)toggle.focus();
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!modal.open)closeMenu(true)});
+document.addEventListener('focusin',e=>{if(!e.target.closest('aside'))closeMenu()});
 document.addEventListener('click',async e=>{
+ if(e.target.closest('#menu-toggle')){
+    const toggle=$('#menu-toggle');
+    toggle.setAttribute('aria-expanded',String(toggle.getAttribute('aria-expanded')!=='true'));
+    return;
+ }
+ if(!e.target.closest('#destinations')||e.target.closest('button'))closeMenu(!!e.target.closest('#destinations'));
  const el=e.target.closest('[data-do]');if(!el||loading)return;
  const act=el.dataset.do,val=el.dataset.val;
  switch(act){
@@ -456,11 +518,11 @@ document.addEventListener('click',async e=>{
     reset();practiceGroup=subset;skill=priorities(subset).focus.skill;page='training';render();window.scrollTo(0,0);break;
  }
  case 'train':modal.close();navigateDrill(val,el.dataset.play);break;
- case 'choose':case 'reset':drill=null;if(val)skill=val;render();break;
+ case 'choose':case 'reset':drill=null;if(val)skill=val;render();$('.chips .active')?.focus({preventScroll:true});break;
  case 'more':viewLimit+=25;$('#results').innerHTML=page==='plays'?playResults():mapsList();break;
  case 'replay':page='plays';detail=val;render();window.scrollTo(0,0);break;
  case 'back':detail=null;render();break;
- case 'mapmode':skillRequest++;catalogKey='';skillMessage='';skillCursor=null;skillTotal=0;skillTerm='';mode=val;mostPage=0;online=[];search='';viewLimit=25;render();break;
+ case 'mapmode':skillRequest++;catalogKey='';skillMessage='';skillCursor=null;skillTotal=0;skillTerm='';mode=val;mostPage=0;online=[];search='';viewLimit=25;render();$('.tabs .active')?.focus({preventScroll:true});break;
  case 'catalog-more':if(skillCursor&&!skillMessage)await loadSkillCatalog(true);break;
  case 'helpSkills':popup('Skill estimates',explain());break;
  case 'skill':{
@@ -491,7 +553,7 @@ document.addEventListener('click',async e=>{
    break;
  }
  case 'disconnect':await run('Disconnecting…',async()=>{await request('disconnect',{});online=[];metric='Accuracy';await load()});break;
- case 'clear':popup('Delete Orbit history?',`<p>This removes all local charts, replays, profile history and saved login from Orbit on this PC. This cannot be undone.</p><form id="clear"><label>Type CLEAR to confirm<input required name="confirm" pattern="CLEAR"></label><button class="btn secondary danger">Delete local history</button></form>`);break;
+ case 'clear':popup('Delete Orbit history?',`<p>This removes all local charts, replays, profile history and saved login from Orbit on this PC. This cannot be undone.</p><form id="clear"><label>Type CLEAR to confirm<input required name="confirm" pattern="CLEAR"></label><button type="submit" class="btn secondary danger">Delete local history</button></form>`);break;
  case 'quit':closed=true;await request('quit',{}).catch(()=>{});shell.innerHTML='<main><h1>Orbit closed</h1><p>You can close this tab. Run Orbit again to reopen the tracker.</p></main>';break;
  }
  if(act==='replay')modal.close();
@@ -528,11 +590,26 @@ document.addEventListener('drop',e=>{e.preventDefault();addFiles([...e.dataTrans
 run('Loading your library…',async()=>{
  db=await request('state');
  const auth=address.searchParams.get('auth');
- if(auth){history.replaceState({},'',location.pathname);notice(auth==='error'?'Authorization failed or was cancelled.':auth==='retry'?'Connected. Sync again to fetch scores.':'Account connected.',auth==='error');page=auth==='connected'?'overview':'settings'}
+ const authMessages={
+  connected:'Account connected.',retry:'Connected. Use Sync data to retry the first score download.',
+  denied:'Access declined. Connect again when you’re ready.',expired:'Sign-in expired. Select Connect osu! and use the newest tab.',
+  network:'Can’t reach the sign-in service. Check your connection and try again.',
+  client:'osu! rejected Orbit’s registration. The publisher needs to fix it. Local replays are available.',
+  unavailable:'The sign-in service is unavailable. Try again in a few minutes.',
+  storage:'Windows couldn’t save the login. Check free space and access to your profile folder.',
+  error:'Sign-in didn’t finish. Please try again from Orbit.'
+ };
+ if(auth){history.replaceState({},'',location.pathname);page=auth==='connected'?'overview':'settings'}
  if(!db.lastScan&&!sessionStorage.getItem('scanned')){
     sessionStorage.setItem('scanned','1');await request('scan',{});db=await request('state');
  }
  compute();render();
+ if(auth){
+    const success=auth==='connected'||auth==='retry';
+    const text=Object.hasOwn(authMessages,auth)?authMessages[auth]:authMessages.error;
+    if(success)notice(text);
+    else $('.settings .card').insertAdjacentHTML('afterbegin','<p role="alert" class="note">'+esc(text)+'</p>');
+ }
 });
 async function checkLocal(){
  if(!db||closed||loading||modal.open||localStorage.getItem('watch')!=='1'||detail||!['overview','plays'].includes(page))return;

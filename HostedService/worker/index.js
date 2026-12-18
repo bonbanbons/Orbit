@@ -23,6 +23,22 @@ function reply(status, body='', headers={}) {
     'X-Robots-Tag':'noindex, nofollow',...headers}});
 }
 const json = o => reply(200,JSON.stringify(o),{'Content-Type':'application/json'});
+const tokenURL='https://osu.ppy.sh/oauth/token';
+// Construct only, with no credentials and no I/O. Some workerd compatibility
+// dates reject redirect:"error" before the token POST ever reaches osu!.
+function redirectSupport(){
+  try {return new Request(tokenURL,{redirect:'error'}).redirect==='error';}
+  catch {return false;}
+}
+async function tokenFailure(db,status,error){
+  // A bounded counter per failure type, cleared by the existing expiry sweep.
+  // Never store response text, credentials, grant codes, URLs or player identifiers.
+  try {
+    await db.prepare('INSERT INTO orbit_limits VALUES (?,1,?) ON CONFLICT(bucket) DO UPDATE SET calls=calls+1, expires=excluded.expires')
+      .bind('failure:'+error,Math.floor(Date.now()/1000)+600).run();
+  } catch { /* Diagnostics must never interrupt the response. */ }
+  return reply(status,JSON.stringify({error}),{'Content-Type':'application/json'});
+}
 const bounce = (url,cookie) => reply(302,'',{Location:url,'Set-Cookie':COOKIE+'='+cookie+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age='+(cookie?480:0)});
 async function makeVault(secret) {
   const key = await crypto.subtle.importKey('raw',unhex(secret),'AES-GCM',false,['encrypt','decrypt']);
@@ -74,7 +90,7 @@ async function dispatch(req,env) {
   if(!['/health','/activate','/start','/osu/return','/exchange','/refresh'].includes(p))return reply(404);
   if(!db||!/^[a-f0-9]{64}$/i.test(env.ORBIT_KEY))return reply(503,'Service unavailable.');
   const row=await db.prepare('SELECT sealed FROM orbit_app WHERE id=1').first();
-  if(p==='/health')return json({service:'Orbit',ready:!!row});
+  if(p==='/health')return json({service:'Orbit',ready:!!row,version:2,redirectErrorSupported:redirectSupport()});
   const vault=await makeVault(env.ORBIT_KEY);
   if(p==='/activate'){
     if(req.method!=='POST'||row)return reply(404);
@@ -116,7 +132,7 @@ async function dispatch(req,env) {
   if(!['/exchange','/refresh'].includes(p)||req.method!=='POST')return reply(405);
   const form=await readForm(req);
   if(!form)return reply(400);
-  if(!await underLimit(db,req,env.ORBIT_KEY,'token',now))return reply(429);
+  if(!await underLimit(db,req,env.ORBIT_KEY,'token',now))return tokenFailure(db,429,'rate_limit');
   const data={client_id:app.id,client_secret:app.secret};
   if(p==='/exchange'){
     const ticket=form.get('ticket'), verifier=form.get('verifier');
@@ -124,7 +140,7 @@ async function dispatch(req,env) {
     const lookup=await hash(ticket);
     const grant=await db.prepare('DELETE FROM orbit_ticket WHERE digest=? AND verifier=? AND expires>? RETURNING sealed')
       .bind(lookup,await hash(verifier),now).first();
-    if(!grant)return reply(400);
+    if(!grant)return tokenFailure(db,400,'invalid_ticket');
     data.grant_type='authorization_code';data.redirect_uri=CALLBACK;
     data.code=await vault.open(grant.sealed,'grant/'+lookup);
   }else{
@@ -132,13 +148,28 @@ async function dispatch(req,env) {
     if(!raw||raw.length>16384||signed[64]!=='.'||!same(signed.slice(0,64),await mac(env.ORBIT_KEY,raw)))return reply(400);
     data.grant_type='refresh_token';data.refresh_token=raw;
   }
-  const result=await fetch('https://osu.ppy.sh/oauth/token',{method:'POST',redirect:'error',
-    headers:{Accept:'application/json','Content-Type':'application/x-www-form-urlencoded','User-Agent':'Orbit-Login/1.0'},
-    body:new URLSearchParams(data),signal:AbortSignal.timeout(15000)});
-  if(!result.ok)return reply(result.status===429?429:[400,401,422].includes(result.status)?400:502);
-  const {access_token,expires_in,refresh_token}=await result.json();
-  if(!access_token||!refresh_token||!(expires_in>0))return reply(502);
-  return json({access_token,token_type:'Bearer',expires_in,refresh_token:(await mac(env.ORBIT_KEY,refresh_token))+'.'+refresh_token});
+  let result;
+  try{
+    // Explicitly reject 3xx without ever forwarding the form to another URL.
+    result=await fetch(tokenURL,{method:'POST',redirect:'manual',
+      headers:{Accept:'application/json','Content-Type':'application/x-www-form-urlencoded','User-Agent':'Orbit-Login/1.0'},
+      body:new URLSearchParams(data).toString(),signal:AbortSignal.timeout(15000)});
+  }catch{return tokenFailure(db,502,'upstream_unavailable');}
+  if(result.status>=300&&result.status<400)return tokenFailure(db,502,'upstream_blocked');
+  if(result.status===429)return tokenFailure(db,429,'rate_limit');
+  if(result.status===403)return tokenFailure(db,502,'upstream_blocked');
+  let payload;
+  try{payload=await result.json();}catch{return tokenFailure(db,502,'upstream_unavailable');}
+  if(!result.ok){
+    if(payload?.error==='invalid_client')return tokenFailure(db,502,'invalid_client');
+    if(payload?.error==='invalid_grant')return tokenFailure(db,400,'invalid_grant');
+    if([400,401,422].includes(result.status))return tokenFailure(db,400,'invalid_request');
+    return tokenFailure(db,502,'upstream_unavailable');
+  }
+  const {access_token,expires_in,refresh_token}=payload||{};
+  if(typeof access_token!=='string'||!access_token||typeof refresh_token!=='string'||!refresh_token||
+    !Number.isSafeInteger(Number(expires_in))||Number(expires_in)<=0)return tokenFailure(db,502,'incomplete_token');
+  return json({access_token,token_type:'Bearer',expires_in:Number(expires_in),refresh_token:(await mac(env.ORBIT_KEY,refresh_token))+'.'+refresh_token});
 }
 export default {
   async fetch(req,env) {

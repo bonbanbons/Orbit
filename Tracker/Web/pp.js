@@ -205,7 +205,7 @@ const Gain = (()=>{
       </div>
       <section class="card pad">
         <div class="row spread pp-line"><h2>Full combo goals</h2>
-        <span class="tag">${goal.samples?'Based on '+goal.samples+' passes':'Starter range'} · ${fmt(goal.stars,2)} ★</span></div>
+        <span class="tag">${goal.samples?'Based on '+goal.samples+ (goal.samples===1?' pass':' passes'):'Starter range'} near ${fmt(goal.stars,2)} ★</span></div>
         <p id="pp-intro">Search ranked osu! maps near your level, including songs you haven’t installed. Pick an accuracy you can repeat.</p>
         <div class="pp-options">
           <div><label for="pp-acc">Target accuracy</label>${choices('pp-acc','Target accuracy',accGoals.map(a=>[a,a+'%']),goal.target)}</div>
@@ -238,20 +238,20 @@ const Gain = (()=>{
     const recent=history.find(p=>p.analysis);
     const matching=history.filter(p=>valid(p)&&p.mods.filter(m=>m!=='CL'&&m!=='NM').join('')===(options.mod==='NM'?'':options.mod));
     const previous=matching.sort((a,b)=>b.accuracy-a.accuracy)[0];
-    const reason=previous?'Best matching pass · '+pct(previous.accuracy)+' · '+fmt(previous.combo)+'× · '+fmt(previous.misses)+' misses':
+    const reason=previous?'Best matching pass at '+pct(previous.accuracy)+', '+fmt(previous.combo)+'×, '+fmt(previous.misses)+' misses':
       history.length?'No matching pass with these mods':'Unplayed in your history';
-    return `<article class="card pad pp-map">
-      <div class="row spread pp-name">${song(map,esc(map.artist)+' · '+esc(map.version))}
+    return `<article class="pp-map">
+      <div class="row spread pp-name">${song(map,esc(map.artist)+' ['+esc(map.version)+']')}
         <span class="star">${fmt(stars,2)} ★</span></div>
       <div class="pp-values">
-        <div><small>${options.target}% FC · ${options.mod}</small><b>${fmt(pp,1)} pp</b></div>
+        <div><small>${options.target}% FC (${options.mod})</small><b>${fmt(pp,1)} pp</b></div>
         <div><small>Best known</small><b>${prev?fmt(prev,1)+' pp':'—'}</b></div>
-        <div><small>Est. gain</small><b class="pp-up">${gain==null?'—':'+'+fmt(gain,2)}</b></div>
+        <div><small>Est. gain</small><b class="pp-up">${gain==null?'—':'+'+fmt(gain,2)+' pp'}</b></div>
       </div>
-      <div class="row meta"><span>${fmt(combo)}× combo</span><span>${map.bpm?fmt(map.bpm)+' BPM':'BPM unknown'}</span>${map.length?'<span>'+sec(map.length*1000)+'</span>':''}</div>
-      ${map.installed===undefined?'':'<div class="row meta pp-origin"><span>'+(map.installed?'In your library':'osu! catalog')+'</span>'+(map.rating>0?'<span>'+fmt(map.rating,1)+'/10 set rating</span>':'')+(map.favourites>0?'<span>'+fmt(map.favourites)+' favorites</span>':'')+'</div>'}
+      <div class="row meta pp-details"><span>${fmt(combo)}× combo</span><span>${map.bpm?fmt(map.bpm)+' BPM':'BPM unknown'}</span>${map.length?'<span>'+sec(map.length*1000)+'</span>':''}
+      ${map.installed===undefined?'':(map.installed?'<span class="installed">Installed</span>':'')+(map.rating>0?'<span>'+fmt(map.rating,1)+'/10 set rating</span>':'')+(map.favourites>0?'<span>'+fmt(map.favourites)+' favorites</span>':'')}</div>
       <p>${reason}</p>
-      <div class="row spread">${link('https://osu.ppy.sh/beatmaps/'+map.id,'Open beatmap')}${recent?btn('replay','Replay','play','secondary small','data-val="'+esc(recent.key)+'"'):''}</div>
+      <div class="pp-actions">${link('https://osu.ppy.sh/beatmaps/'+map.id,'Open beatmap')}${recent?btn('replay','Replay','play','secondary small','data-val="'+esc(recent.key)+'"'):''}</div>
     </article>`;
   }
   function attach(){
@@ -269,15 +269,15 @@ const Gain = (()=>{
       const scenario=options(),picks=rank(data,scenario);
       const mode=data.eligible===0?'Rank status unavailable. Verify eligibility on osu! before playing.':
         !data.scores.size?'No pp baseline yet. Sorted by target score.':
-        (data.scores.size===data.known?'Saved pp':data.known?'Saved and estimated pp':'Local estimates')+' · '+fmt(data.scores.size)+' known bests · Sorted by estimated gain';
+        (data.scores.size===data.known?'Saved pp':data.known?'Saved and estimated pp':'Local estimates')+' from '+fmt(data.scores.size)+(data.scores.size===1?' best score':' best scores')+'. Sorted by estimated gain.';
       status.textContent=mode;
       if(data.remote&&data.page){
-        const page='Page '+data.page+(data.total>0?' · '+fmt(data.total)+' matching sets':'')+' · '+fmt(data.checked)+' charts checked';
-        status.innerHTML='<span>'+mode+'</span><span>'+page+(data.outside?' · '+data.outside+' outside range':'')+'</span>';
+        const page=fmt(data.checked)+(data.checked===1?' chart checked':' charts checked')+' on page '+data.page+(data.total>0?', '+fmt(data.total)+(data.total===1?' matching set':' matching sets'):'');
+        status.innerHTML='<span>'+mode+'</span><span>'+page+(data.outside?', '+data.outside+' outside range':'')+'</span>';
       }
       if(picks.length){
-        list.innerHTML='<div class="mapgrid">'+picks.slice(0,limit).map((item,index)=>card(item,index,scenario)).join('')+'</div>';
-        if(picks.length>limit)next.innerHTML+=action('more','Show more · '+(picks.length-limit)+' left');
+        list.innerHTML='<div class="pp-results">'+picks.slice(0,limit).map((item,index)=>card(item,index,scenario)).join('')+'</div>';
+        if(picks.length>limit)next.innerHTML+=action('more','Show more ('+(picks.length-limit)+' left)');
       }else if(busy||error){
         list.innerHTML='';
       }else{
@@ -333,7 +333,7 @@ const Gain = (()=>{
         await rosu.default();
         await catalogBatch(current,{stars:current.target},scenario,rosu,(i,n,map)=>{
           if(!alive())return;
-          if(map)progress.textContent='Calculating '+(i+1)+' of '+n+' · '+map.title+' ['+map.version+']';
+          if(map)progress.textContent='Calculating '+(i+1)+' of '+n+' — '+map.title+' ['+map.version+']';
           else display();
         },alive);
       }catch(e){

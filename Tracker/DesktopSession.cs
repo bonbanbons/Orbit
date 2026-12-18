@@ -15,23 +15,28 @@ public sealed class DesktopSession(string origin)
 {
     public const string Header = "X-Orbit-Desktop";
     public string Nonce { get; } = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-    private volatile string? state;
+    private string? state;
     private volatile OrbitForm? window;
 
     public bool LaunchLogin(string url)
     {
         var target = new Uri(url);
-        state = QueryHelpers.ParseQuery(target.Query)["state"];
-        if (target.Scheme != "https" || string.IsNullOrWhiteSpace(state))
+        string? next = QueryHelpers.ParseQuery(target.Query)["state"];
+        if (target.Scheme != "https" || string.IsNullOrWhiteSpace(next))
             throw new InvalidOperationException("Invalid sign-in address.");
+        Volatile.Write(ref state, next);
         return OpenBrowser(target);
     }
 
-    public bool Accepts(string? callbackState) => !string.IsNullOrEmpty(state) && state == callbackState;
-    public void Complete(string result)
+    public bool Accepts(string? callbackState) => !string.IsNullOrEmpty(callbackState) && Volatile.Read(ref state) == callbackState;
+    public bool Complete(string? callbackState, string result)
     {
-        state = null;
+        // A second Connect click may have opened a new browser tab while this one was waiting.
+        var expected = Volatile.Read(ref state);
+        if (expected == null || expected != callbackState ||
+            !ReferenceEquals(Interlocked.CompareExchange(ref state, null, expected), expected)) return false;
         window?.Post(w => w.FinishLogin(result));
+        return true;
     }
 
     internal static bool OpenBrowser(Uri target)
@@ -51,6 +56,12 @@ public sealed class DesktopSession(string origin)
         {
             "connected" => ("Account connected", "Your scores are ready. Return to the Orbit app to review your progress."),
             "retry" => ("Account connected", "Score sync couldn’t finish. Return to Orbit and select Sync data to retry."),
+            "denied" => ("Access declined", "You can use local replays or select Connect osu! in Orbit when you’re ready."),
+            "expired" => ("Sign-in link expired", "Use the newest sign-in tab. If it has expired, select Connect osu! again in Orbit."),
+            "network" => ("Connection interrupted", "Check your internet connection, then select Connect osu! again in Orbit."),
+            "client" => ("Orbit registration rejected", "The publisher needs to check Orbit’s registration with osu!. You can still use local replays."),
+            "unavailable" => ("Sign-in temporarily unavailable", "Wait a few minutes, then select Connect osu! in Orbit. Local replays are still available."),
+            "storage" => ("Couldn’t save your login", "Check free disk space and write access to your Windows profile, then connect again in Orbit."),
             _ => ("Sign-in was not completed", "Return to the Orbit app to start a new sign-in.")
         };
         return Results.Content($$"""

@@ -24,6 +24,44 @@ public sealed record OnlineMap(int Id, int SetId, string Hash, string Title, str
     double Rating = 0, int Favourites = 0, int PlayCount = 0);
 public sealed record CatalogPage(OnlineMap[] Maps, string? Cursor, int Total);
 
+// Never return provider text, a query value or an exception message in the callback URL.
+internal sealed class SignInFailure(string category) : InvalidOperationException(category switch
+{
+    "denied" => "Access was declined on osu!.",
+    "expired" => "This authorization has expired. Connect again from Orbit.",
+    "client" => "osu! rejected Orbit’s registration. The publisher must check the sign-in service.",
+    "network" => "Orbit couldn’t reach the sign-in service. Check your connection and try again.",
+    "storage" => "Orbit couldn’t save your login. Check available space and access to your Windows profile.",
+    "unavailable" => "The sign-in service is unavailable. Wait a few minutes and try again.",
+    _ => "Orbit couldn’t complete sign-in. Please try again."
+})
+{
+    public string Category { get; } = category is "denied" or "expired" or "client" or "network" or "storage" or "unavailable"
+        ? category : "error";
+
+    internal static SignInFailure FromResponse(HttpStatusCode status, byte[] body)
+    {
+        string? code = null;
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object && doc.RootElement.TryGetProperty("error", out var value)
+                && value.ValueKind == JsonValueKind.String) code = value.GetString();
+        }
+        catch (JsonException) { /* A gateway can return an empty or HTML response. */ }
+        return new SignInFailure(code switch
+        {
+            "invalid_client" => "client",
+            "invalid_grant" or "invalid_ticket" => "expired",
+            "access_denied" => "denied",
+            "upstream_blocked" or "upstream_unavailable" or "incomplete_token" or "rate_limit" => "unavailable",
+            "invalid_request" => "error",
+            _ when status is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or HttpStatusCode.UnprocessableEntity => "expired",
+            _ => "unavailable"
+        });
+    }
+}
+
 /// <summary>One user per app instance. All network activity is initiated by the player.</summary>
 public sealed class OsuApi : IDisposable
 {
@@ -107,7 +145,7 @@ public sealed class OsuApi : IDisposable
             + $"&response_type=code&scope={Uri.EscapeDataString(Scope)}&state={state}";
     }
 
-    public async Task CompleteLoginAsync(string? state, string? code)
+    public async Task CompleteLoginAsync(string? state, string? code, string? error = null)
     {
         await gate.WaitAsync();
         try
@@ -115,9 +153,11 @@ public sealed class OsuApi : IDisposable
             var login = Volatile.Read(ref pending);
             if (login is null || login.Deadline < DateTimeOffset.UtcNow || state != login.State
                 || !ReferenceEquals(Interlocked.CompareExchange(ref pending, null, login), login))
-                throw new InvalidOperationException("This sign-in link has expired or is invalid. Start again from Orbit.");
+                throw new SignInFailure("expired");
+            if (!string.IsNullOrEmpty(error))
+                throw new SignInFailure(error == "access_denied" ? "denied" : "error");
             if (string.IsNullOrWhiteSpace(code) || code.Length > 8192)
-                throw new InvalidOperationException("osu! authorization was cancelled. You can try again from Orbit.");
+                throw new SignInFailure("error");
             await ExchangeAsync(login.Id, login.Secret, code, false);
             cache.Clear();
             catalogPages.Clear();
@@ -171,27 +211,37 @@ public sealed class OsuApi : IDisposable
         }
         using var request = Request(HttpMethod.Post, url);
         request.Content = new FormUrlEncodedContent(parameters);
-        using var response = await SendAsync(request);
-        if (response.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.Unauthorized or HttpStatusCode.UnprocessableEntity)
+        using var response = await SendAsync(request, signingIn: true);
+        var body = await response.Content.ReadAsByteArrayAsync();
+        if (!response.IsSuccessStatusCode)
         {
-            if (refreshing)
+            var failure = SignInFailure.FromResponse(response.StatusCode, body);
+            if (refreshing && failure.Category == "expired")
             {
                 session = null;
                 cache.Clear();
                 catalogPages.Clear();
                 File.Delete(vault);
-                throw new InvalidOperationException("Your osu! authorization has expired. Connect again.");
             }
-            throw new InvalidOperationException(id == 0 ? "Sign-in expired or was rejected. Start again from Orbit."
-                : "osu! could not authorize Orbit. Check your client ID, secret and exact callback URL.");
+            throw failure;
         }
-        EnsureOk(response);
-        var token = Parse(await response.Content.ReadAsByteArrayAsync());
-        var access = Str(token, "access_token");
-        var refresh = Str(token, "refresh_token");
-        int seconds = Int(token, "expires_in");
-        if (access == "" || refresh == "" || seconds <= 0)
-            throw new InvalidOperationException("osu! returned an incomplete token. Connect again.");
+        string access, refresh;
+        int seconds;
+        try
+        {
+            var token = Parse(body);
+            access = Str(token, "access_token");
+            refresh = Str(token, "refresh_token");
+            seconds = Int(token, "expires_in");
+        }
+        catch (Exception e) when (e is InvalidOperationException or FormatException or JsonException)
+        {
+            throw new SignInFailure("unavailable");
+        }
+        if (string.IsNullOrWhiteSpace(access) || string.IsNullOrWhiteSpace(refresh) || seconds <= 0)
+            throw new SignInFailure("unavailable");
+        if (!refreshing && Volatile.Read(ref pending) != null)
+            throw new SignInFailure("expired");
         var fresh = new Session(id, id == 0 ? "" : secret, access, refresh, DateTimeOffset.UtcNow.AddSeconds(seconds), id == 0 ? loginHost : null);
         var clear = JsonSerializer.SerializeToUtf8Bytes(fresh);
         try
@@ -201,6 +251,10 @@ public sealed class OsuApi : IDisposable
             File.WriteAllBytes(vault + ".tmp", encrypted);
             File.Move(vault + ".tmp", vault, true);
             session = fresh;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or CryptographicException)
+        {
+            throw new SignInFailure("storage");
         }
         finally { CryptographicOperations.ZeroMemory(clear); }
     }
@@ -440,9 +494,10 @@ public sealed class OsuApi : IDisposable
         return message;
     }
 
-    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request)
+    private async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, bool signingIn = false)
     {
         var wait = nextRequest - DateTimeOffset.UtcNow;
+        if (signingIn && wait > TimeSpan.FromSeconds(2)) throw new SignInFailure("unavailable");
         if (wait > TimeSpan.FromSeconds(2)) throw new InvalidOperationException("osu! requested a cooldown. Try again later.");
         if (wait > TimeSpan.Zero) await Task.Delay(wait);
         nextRequest = DateTimeOffset.UtcNow.AddMilliseconds(1050);
@@ -458,6 +513,7 @@ public sealed class OsuApi : IDisposable
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
         {
+            if (signingIn) throw new SignInFailure("network");
             throw new InvalidOperationException("Could not reach osu! Check your connection or use local files.");
         }
     }

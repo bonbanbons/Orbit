@@ -12,6 +12,10 @@ Windows 10 or 11 x64 and the [Microsoft WebView2 Runtime](https://developer.micr
 
 See [Getting started](Getting-started.txt) and the [field guide](Field-Guide.md). The guide covers scoring, pp, rankings, complementary practice ideas and linked references.
 
+![Orbit overview showing a rhythm practice suggestion, score history and skill breakdown with sample data](Overview.png)
+
+*The screenshot uses a test profile and sample scores. Your own charts come from your scores and available replays.*
+
 ## Build and run
 
 Use PowerShell on Windows with the .NET 10 SDK. Run `./Build.ps1` to embed the library reader, interface and local calculator, fetch the checksum-pinned NSIS compiler, and build both `publish/Orbit-Setup.exe` and a portable ZIP. A plain `dotnet run` of Tracker does not embed the reader. The installer creates a per-user Start menu shortcut and an optional desktop shortcut.
@@ -55,6 +59,7 @@ dotnet run --project Checks -c Release
 dotnet run --project StableChecks
 dotnet run --project AccountChecks
 node Checks/model.test.cjs
+node Checks/dashboard.test.cjs
 node Checks/pp.test.cjs
 cd HostedService
 node scripts/check.mjs

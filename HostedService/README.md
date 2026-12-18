@@ -6,6 +6,8 @@ The service returns a short-lived ticket to the running app on the same PC. The 
 
 ## Verification
 
+The worker sends form-encoded token requests with manual redirect handling. It rejects redirects before credentials can be forwarded. The service counts failed exchanges by category in `orbit_limits` for ten minutes, with cleanup on later requests. These counters contain no code, token, player name or response body.
+
 Use Node 24 from this directory and run `node scripts/check.mjs`. It uses in-memory SQLite and a simulated osu! token endpoint. It tests initial registration, encrypted credential storage, browser cookie binding, incorrect state, verifier matching, expired and reused tickets, and refresh. No credentials or account are needed. The public `GET /health` reports whether a registration has been stored. Complete a real sign-in to verify the registration with osu!.
 
 ## Deploying an independent instance

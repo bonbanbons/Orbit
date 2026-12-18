@@ -32,6 +32,7 @@ class Hosted : HttpMessageHandler
     }
     public static async Task Run(string dir)
     {
+        await CheckFailureCategories(dir);
         var mock = new Hosted();
         using (var fromMetadata = new OsuApi(dir, Callback, mock)) {
             Check(fromMetadata.HostedAvailable && fromMetadata.BeginHostedLogin().StartsWith(Origin+"/start?"));
@@ -74,6 +75,52 @@ class Hosted : HttpMessageHandler
             Check(!api.Connected);
         }
         Console.WriteLine("PASS hosted handshake, browser cookie, state, verifier, single-use tickets, host isolation, refresh MAC");
+    }
+    private sealed class FailureHandler(string error) : HttpMessageHandler
+    {
+        public int Requests;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
+        {
+            Requests++;
+            Check(request.RequestUri?.AbsoluteUri == Origin + "/exchange");
+            if (error == "offline") throw new HttpRequestException("mock-sensitive-detail");
+            var status = error switch {
+                "rate_limit" => HttpStatusCode.TooManyRequests,
+                "invalid_ticket" or "invalid_grant" or "invalid_request" => HttpStatusCode.BadRequest,
+                "invalid_client" => HttpStatusCode.Unauthorized,
+                "malformed" => HttpStatusCode.OK,
+                _ => HttpStatusCode.BadGateway
+            };
+            var text = error == "malformed" ? "mock-sensitive-detail" :
+                System.Text.Json.JsonSerializer.Serialize(new { error, detail="mock-sensitive-detail" });
+            return Task.FromResult(new HttpResponseMessage(status){Content=new StringContent(text)});
+        }
+    }
+    static async Task CheckFailureCategories(string dir)
+    {
+        foreach (var (code, category) in new[] {
+            ("invalid_client","client"), ("invalid_grant","expired"), ("invalid_ticket","expired"),
+            ("invalid_request","error"), ("offline","network"), ("upstream_blocked","unavailable"),
+            ("upstream_unavailable","unavailable"), ("incomplete_token","unavailable"),
+            ("rate_limit","unavailable"), ("malformed","unavailable"), ("mock-sensitive-detail","unavailable"),
+            ("access_denied","denied")
+        })
+        {
+            var handler = new FailureHandler(code);
+            using var api = new OsuApi(dir, Callback, handler, Origin);
+            var state = HttpUtility.ParseQueryString(new Uri(api.BeginHostedLogin()).Query)["state"];
+            try { await api.CompleteLoginAsync("stale","mock-ticket"); throw new Exception("accepted stale state"); }
+            catch (SignInFailure e) { Check(e.Category == "expired" && handler.Requests == 0); }
+            try {
+                await api.CompleteLoginAsync(state,"mock-ticket",code=="access_denied"?code:null);
+                throw new Exception("accepted failed exchange");
+            }
+            catch (SignInFailure e) {
+                Check(e.Category==category && !e.Message.Contains("mock-sensitive-detail") && !api.Connected);
+                Check(handler.Requests==(code=="access_denied"?0:1));
+            }
+        }
+        Console.WriteLine("PASS sanitized OAuth errors, stale callback, denied consent and no grant retries");
     }
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,CancellationToken ct)
     {

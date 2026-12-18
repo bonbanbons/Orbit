@@ -14,12 +14,16 @@ const env={ORBIT_KEY:key(),PUBLISHER_DIGEST:sha(Buffer.from(activation,'hex')),D
   }},batch:values=>values.map(v=>v.run())
 }};
 const fakeSecret=key(),base='https://example.org';
-let hits=0;
+let hits=0, override=null;
 global.fetch=async (url,opts)=>{
   assert.equal(url,'https://osu.ppy.sh/oauth/token');hits++;
-  assert.equal(opts.body.get('client_secret'),fakeSecret);
-  if(opts.body.get('grant_type')==='authorization_code')assert.equal(opts.body.get('code'),'private-grant');
-  else assert.equal(opts.body.get('refresh_token'),'private-refresh');
+  assert.equal(opts.redirect,'manual');
+  const request=new Request(url,opts);
+  const body=await request.formData();
+  assert.equal(body.get('client_secret'),fakeSecret);
+  if(body.get('grant_type')==='authorization_code')assert.equal(body.get('code'),'private-grant');
+  else assert.equal(body.get('refresh_token'),'private-refresh');
+  if(override)return override();
   return Response.json({access_token:'test-access',refresh_token:'private-refresh',expires_in:3600});
 };
 const get=(path,cookie='')=>worker.fetch(new Request(base+path,{headers:{Cookie:cookie}}),env);
@@ -57,4 +61,21 @@ const timed=new URL((await get(path,cookie)).headers.get('location')).searchPara
 db.exec('UPDATE orbit_ticket SET expires=0');
 assert.equal((await post('/exchange',{ticket:timed,verifier})).status,400);
 assert.equal(hits,2);
+for(const [make,status,error] of [
+  [()=>Response.redirect('https://example.com/untrusted',307),502,'upstream_blocked'],
+  [()=>Response.json({error:'invalid_client',message:fakeSecret},{status:401}),502,'invalid_client'],
+  [()=>Response.json({error:'invalid_grant',message:fakeSecret},{status:400}),400,'invalid_grant'],
+  [()=>new Response('challenge',{status:403}),502,'upstream_blocked'],
+  [()=>new Response('',{status:429}),429,'rate_limit'],
+  [()=>{throw Error(fakeSecret)},502,'upstream_unavailable'],
+  [()=>Response.json({access_token:'missing_refresh'}),502,'incomplete_token']
+]){
+  override=make;
+  const response=await post('/refresh',{refresh_token:token.refresh_token});
+  assert.equal(response.status,status);
+  assert.deepEqual(await response.json(),{error});
+  assert.equal(response.headers.has('location'),false);
+}
+assert.equal(hits,9);
+console.log('Passed manual redirect rejection, encoded POST, safe error categories and token failures');
 console.log('Passed initial activation, sealed storage, browser binding, verifier, replay, expiration and refresh tests');

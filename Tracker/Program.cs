@@ -101,19 +101,21 @@ app.MapGet("/cover/{hash}", async (string hash)=>{
 });
 app.MapGet("/oauth/finished",(HttpRequest req)=>DesktopSession.FinishPage(req.Query["result"]));
 app.MapGet("/oauth/callback",async (HttpRequest req)=>{
+    string? callbackState = req.Query["state"];
     IResult Finish(string result){
         if(desktop==null)return Results.Redirect("/?auth="+result);
-        desktop.Complete(result);
+        if(!desktop.Complete(callbackState,result))return Results.Redirect("/oauth/finished?result=expired");
         return Results.Redirect("/oauth/finished?result="+result);
     }
     await gate.WaitAsync();
     try{
         // Ignore unsolicited or stale callbacks instead of resetting the open window.
-        if(desktop!=null && !desktop.Accepts(req.Query["state"]))
-            return Results.Redirect("/oauth/finished?result=error");
-        try {await api.CompleteLoginAsync(req.Query["state"],req.Query["code"]);}
+        if(desktop!=null && !desktop.Accepts(callbackState))
+            return Results.Redirect("/oauth/finished?result=expired");
+        try {await api.CompleteLoginAsync(callbackState,req.Query["code"],req.Query["error"]);}
+        catch(SignInFailure failure){return Finish(failure.Category);}
         catch{return Finish("error");}
-        try{await Sync();}catch{return Finish("retry");}
+        try{await Sync();}catch{return Finish(api.Connected?"retry":"expired");}
         return Finish("connected");
     }finally{archive.Progress=null;gate.Release();}
 });

@@ -21,10 +21,10 @@ internal sealed partial class OrbitForm
     private void ShowWelcome(Func<string> connect, Func<string,bool> openLogin)
     {
         view.Visible = false;
-        var bg = Color.FromArgb(14, 15, 18);
-        var ink = Color.FromArgb(246, 246, 250);
-        var muted = Color.FromArgb(185, 187, 201);
-        var lime = Color.FromArgb(203, 248, 128);
+        var bg = Color.FromArgb(16, 20, 21);
+        var ink = Color.FromArgb(245, 248, 248);
+        var muted = Color.FromArgb(203, 214, 214);
+        var lime = Color.FromArgb(197, 246, 115);
         var stage = new Panel { Dock = DockStyle.Fill, BackColor = bg, AutoScroll = true };
         welcome = stage;
         Controls.Add(stage);
@@ -52,9 +52,11 @@ internal sealed partial class OrbitForm
             var button = new Button { Text = name, AccessibleName = name, TextAlign = ContentAlignment.MiddleCenter,
                 Bounds = new Rectangle(Px(91), Px(top), Px(358), Px(50)), Cursor = Cursors.Hand,
                 FlatStyle = FlatStyle.Flat, Font = new Font("Segoe UI", 11, FontStyle.Bold),
-                BackColor = primary ? lime : Color.FromArgb(31, 32, 40),
-                ForeColor = primary ? Color.FromArgb(22, 31, 11) : ink };
-            button.FlatAppearance.BorderSize = 0;
+                BackColor = primary ? lime : Color.FromArgb(34, 42, 44),
+                ForeColor = primary ? Color.FromArgb(12, 48, 43) : ink };
+            button.FlatAppearance.BorderSize = primary ? 0 : 1;
+            button.FlatAppearance.BorderColor = Color.FromArgb(100, 115, 119);
+            button.FlatAppearance.MouseOverBackColor = primary ? Color.FromArgb(221, 255, 166) : Color.FromArgb(48, 59, 61);
             card.Controls.Add(button);
             return button;
         }
@@ -68,10 +70,10 @@ internal sealed partial class OrbitForm
             card.Controls.Add(mark);
         }
         var title = Caption("Welcome to Orbit", 80, 57, 26, ink, true);
-        var body = Caption("Track osu!stable and lazer scores, review your replays\nand build practice maps from your play history.", 140, 61, 11, muted);
+        var body = Caption("Review your osu!stable and lazer replays.\nBuild practice maps from the patterns you miss.", 140, 61, 12, muted);
         var connectButton = ActionButton("Connect osu!", 224, true);
         var secondary = ActionButton("Use local replays", 285, false);
-        var note = Caption("Approve access on osu.ppy.sh. Your login is saved on this PC.", 351, 46, 9.5f, muted);
+        var note = Caption("Approve access on osu.ppy.sh. Your login is saved on this PC.", 348, 46, 10.5f, muted);
         string? pendingUrl = null;
         var copy = new LinkLabel { Text = "Copy sign-in link", LinkColor = lime, ActiveLinkColor = ink, Visible = false,
             TextAlign = ContentAlignment.MiddleCenter, Bounds = new Rectangle(0, Px(394), card.Width, Px(27)),
