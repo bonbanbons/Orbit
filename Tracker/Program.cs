@@ -1,0 +1,223 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.IO.Compression;
+using System.Reflection;
+using System.Text.Json;
+using Orbit;
+
+CultureInfo.DefaultThreadCurrentCulture=CultureInfo.InvariantCulture;
+const string origin="http://127.0.0.1:39127";
+const string callback=origin+"/oauth/callback";
+var root=Environment.GetEnvironmentVariable("ORBIT_DATA")??Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Orbit","profile");
+bool headless=args.Contains("--headless");
+using var running=new Mutex(false,@"Local\OrbitTracker39127");
+using var activate=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\OrbitTracker39127Activate",out bool first);
+if(!first){if(!headless)activate.Set();return;}
+var desktop=headless?null:new DesktopSession(origin);
+try {
+var archive=new Archive(root);
+using var api=new OsuApi(root,callback);
+var builder=WebApplication.CreateSlimBuilder(new WebApplicationOptions{Args=[],ContentRootPath=AppContext.BaseDirectory});
+builder.WebHost.UseUrls(origin).ConfigureKestrel(k=>{k.AddServerHeader=false;k.Limits.MaxRequestBodySize=128*1024*1024;});
+builder.Logging.ClearProviders();
+var app=builder.Build();
+var gate=new SemaphoreSlim(1);
+var generating=new SemaphoreSlim(1);
+var assembly=Assembly.GetExecutingAssembly();
+var resources=assembly.GetManifestResourceNames().Where(s=>s.StartsWith("Orbit.Web.")).ToDictionary(x=>"/"+x["Orbit.Web.".Length..],x=>x);
+ArchiveData D()=>archive.Data;
+Play Find(string key)=>D().Plays.GetValueOrDefault(key)??throw new InvalidDataException("Play not found.");
+async Task Sync(){
+    archive.Progress="Syncing your osu! account";
+    var online=await api.SyncAsync();
+    var profile=D().Player=online.Profile;
+    D().History.RemoveAll(x=>x.Id==profile.Id&&x.Date.UtcDateTime.Date==DateTime.UtcNow.Date);
+    D().History.Add(new(profile.Id,DateTimeOffset.UtcNow,profile.Pp,profile.GlobalRank,profile.Accuracy,profile.PlayCount));
+    archive.AddScores(online.Recent.Concat(online.Best),profile);
+    D().LastSync=DateTimeOffset.UtcNow;archive.Save();
+    var selected=D().Plays.Values.Where(p=>p.UserId==profile.Id && p.OnlineReplay && !p.HasFile && p.Issue==null).OrderByDescending(p=>p.Date).Take(3).ToList();
+    int i=0;
+    foreach(var score in selected){
+        archive.Progress=$"Analyzing public replay {++i} of {selected.Count}";
+        try {await archive.Fetch(score,api);}
+        catch(Exception ex){score.Issue=ex is InvalidOperationException or InvalidDataException?ex.Message:"Replay unavailable.";}
+    }
+    archive.Save();
+}
+app.Use(async (c,next)=>{
+    var req=c.Request;
+    var headers=c.Response.Headers;
+    headers["X-Content-Type-Options"]="nosniff";headers["Referrer-Policy"]="no-referrer";
+    headers["Content-Security-Policy"]="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+    headers.CacheControl="no-store";
+    bool callbackRoute=HttpMethods.IsGet(req.Method)&&req.Path.Value is "/oauth/callback" or "/oauth/finished";
+    if(req.Host.Value!="127.0.0.1:39127" || (!callbackRoute && req.Headers.Origin.Count!=0 && req.Headers.Origin.ToString()!=origin)
+        || !callbackRoute && desktop!=null && req.Headers[DesktopSession.Header]!=desktop.Nonce
+        || req.Path.StartsWithSegments("/api") && req.Headers["X-Orbit"]!="1"){c.Response.StatusCode=403;return;}
+    try { await next(); }
+    catch(Exception ex) when(!c.Response.HasStarted){
+        c.Response.StatusCode=400;
+        var error=ex is InvalidOperationException or InvalidDataException or ArgumentException ? ex.Message :
+            ex is IOException ? "A local file could not be read or saved. Check available storage and try again." : "Orbit could not process this request. Check the files and try again.";
+        if(args.Contains("--headless"))Console.Error.WriteLine(ex.GetType().Name+" "+ex.StackTrace);
+        await c.Response.WriteAsJsonAsync(new{error});
+    }
+});
+app.MapGet("/api/changed",()=>new{changed=archive.HasUpdates()});
+app.MapGet("/api/status",()=>new{progress=archive.Progress});
+app.MapGet("/api/state",async ()=>{
+    await gate.WaitAsync();
+    try {
+        var d=D();
+        return Results.Bytes(JsonSerializer.SerializeToUtf8Bytes(new{maps=d.Maps,plays=d.Plays.Values.OrderByDescending(p=>p.Date),d.LastSync,d.LastScan,d.Lazer,d.Stable,
+            player=d.Player,history=d.History.Where(x=>x.Id==d.Player?.Id),connected=api.Connected,hosted=api.HostedAvailable,desktop=desktop!=null,callback,notices=archive.Notices},Util.Json),"application/json");
+    }finally{gate.Release();}
+});
+app.MapGet("/api/play/{key}",async (string key)=>{
+    await gate.WaitAsync();
+    try{return Results.Json(archive.Analyze(Find(key)));}finally{gate.Release();}
+});
+app.MapGet("/api/catalog-chart/{id:int}",async (int id)=>
+    Results.Bytes(await api.CatalogChartAsync(id),"application/octet-stream"));
+app.MapGet("/api/chart/{hash}",async (string hash)=>{
+    if(hash.Length!=32 || !hash.All(char.IsAsciiHexDigit))return Results.NotFound();
+    await gate.WaitAsync();
+    try {
+        var file=D().Maps.GetValueOrDefault(hash)?.Path;
+        if(file==null||!File.Exists(file))return Results.NotFound();
+        var bytes=Util.Read(file,8388608);
+        if(Util.Hash(bytes)!=hash)return Results.NotFound();
+        return Results.Bytes(bytes,"application/octet-stream");
+    }finally{gate.Release();}
+});
+app.MapGet("/cover/{hash}", async (string hash)=>{
+    await gate.WaitAsync();
+    string? file;try{file=D().Covers.GetValueOrDefault(hash);}finally{gate.Release();}
+    if(file==null||!File.Exists(file))return Results.Redirect("/logo.svg");
+    var bytes=Util.Read(file,24*1024*1024);
+    if(bytes.Length<8)return Results.Redirect("/logo.svg");
+    string? type=bytes[0]==255&&bytes[1]==216?"image/jpeg":bytes[0]==137&&bytes[1]==80?"image/png":bytes[0]==82&&bytes[1]==73?"image/webp":null;
+    return type!=null?Results.Bytes(bytes,type):Results.Redirect("/logo.svg");
+});
+app.MapGet("/oauth/finished",(HttpRequest req)=>DesktopSession.FinishPage(req.Query["result"]));
+app.MapGet("/oauth/callback",async (HttpRequest req)=>{
+    IResult Finish(string result){
+        if(desktop==null)return Results.Redirect("/?auth="+result);
+        desktop.Complete(result);
+        return Results.Redirect("/oauth/finished?result="+result);
+    }
+    await gate.WaitAsync();
+    try{
+        // Ignore unsolicited or stale callbacks instead of resetting the open window.
+        if(desktop!=null && !desktop.Accepts(req.Query["state"]))
+            return Results.Redirect("/oauth/finished?result=error");
+        try {await api.CompleteLoginAsync(req.Query["state"],req.Query["code"]);}
+        catch{return Finish("error");}
+        try{await Sync();}catch{return Finish("retry");}
+        return Finish("connected");
+    }finally{archive.Progress=null;gate.Release();}
+});
+app.MapPost("/api/drill",async(Drill drill)=>{
+    await generating.WaitAsync();
+    try{return Results.File(await Task.Run(()=>Training.Build(drill)),"application/octet-stream",$"Orbit-{drill.Skill}-{drill.Bpm}.osz");}
+    finally{generating.Release();}
+});
+app.MapPost("/api/import",async (HttpRequest req)=>{
+    await gate.WaitAsync();
+    try {
+        archive.Progress="Matching files by beatmap checksum";
+        int count=0,skipped=0;
+        var form=await req.ReadFormAsync();
+        void Import(string name,Stream input,long size){
+            var ext=Path.GetExtension(name).ToLowerInvariant();
+            if(size is <=0 or >16777216 || ext is not (".osu" or ".osr")){skipped++;return;}
+            try{
+                var bytes=new byte[(int)size];input.ReadExactly(bytes);
+                if(ext==".osu")archive.AddMap(bytes,"File");else archive.Import(bytes,"File");
+                count++;
+            }catch{skipped++;}
+        }
+        foreach(var f in form.Files.Take(500)){
+            using var file=f.OpenReadStream();
+            if(Path.GetExtension(f.FileName).Equals(".osz",StringComparison.OrdinalIgnoreCase)){
+                using var z=new ZipArchive(file,ZipArchiveMode.Read);
+                long total=0;
+                foreach(var entry in z.Entries.Where(x=>x.Name.EndsWith(".osu",StringComparison.OrdinalIgnoreCase)).Take(100)){
+                    if(entry.Length>8388608 || (total+=entry.Length)>64*1024*1024){skipped++;continue;}
+                    using var input=entry.Open();Import(entry.Name,input,entry.Length);
+                }
+            }else Import(f.FileName,file,f.Length);
+        }
+        if(count==0)throw new InvalidDataException("No readable osu!standard files. Use .osr, .osu or .osz files.");
+        archive.MeasurePending();archive.Save();return new{count,skipped};
+    }finally{archive.Progress=null;gate.Release();}
+});
+app.MapPost("/api/{action}",async (string action,JsonElement body)=>{
+    await gate.WaitAsync();
+    try{
+        switch(action){
+            case "login":{
+                var url=api.BeginHostedLogin();
+                var opened=desktop?.LaunchLogin(url)??false;
+                return Results.Json(new{url,opened,desktop=desktop!=null});
+            }
+            case "disconnect":await api.DisconnectAsync();D().Player=null;archive.Save();break;
+            case "clear":
+                if(body.Get("confirm").ToString()!="CLEAR")throw new InvalidOperationException("Type CLEAR to confirm.");
+                await api.DisconnectAsync();archive.Clear();break;
+            case "scan":
+            case "sync":
+                if(body.Get("lazer").ValueKind==JsonValueKind.String)D().Lazer=LocalRoot(body.Get("lazer").ToString());
+                if(body.Get("stable").ValueKind==JsonValueKind.String)D().Stable=LocalRoot(body.Get("stable").ToString());
+                await archive.Scan();
+                if(action=="sync"&&api.Connected)await Sync();
+                break;
+            case "fetch":{
+                var p=Find(body.Get("key").ToString());
+                if(!api.Connected || p.UserId!=D().Player?.Id || !p.OnlineReplay)throw new InvalidOperationException("Replay not available on the connected account.");
+                archive.Progress="Downloading replay from osu!";
+                try {await archive.Fetch(p,api);}finally{archive.Save();}
+                break;
+            }
+            case "search":return Results.Json(await api.SearchAsync(body.Num("stars"),focus:body.Get("focus").ToString()));
+            case "catalog":return Results.Json(await api.CatalogAsync(body.Num("stars"),body.Get("focus").ToString(),
+                body.Get("cursor").ToString(),body.Get("sort").ToString(),body.Get("query").ToString()));
+            case "most":return Results.Json((await api.GetMostPlayedAsync(D().Player?.Id??0,body.Int("offset"))).Where(m=>m.Mode==0));
+            case "history":{
+                var player=D().Player??throw new InvalidOperationException("Sync your account first.");
+                archive.Progress="Looking up your retained scores for this map";
+                var scores=await api.GetMapScoresAsync(body.Int("id"),player.Id);
+                archive.AddScores(scores,player);archive.Save();return Results.Json(new{count=scores.Length});
+            }
+            case "quit":app.Lifetime.StopApplication(); break;
+            default:return Results.NotFound();
+        }
+        return Results.Json(new{ok=true});
+    }finally{archive.Progress=null;gate.Release();}
+});
+static string? LocalRoot(string input){
+    var path=input.Trim().Trim('"');
+    if(path=="")return null;
+    if(!Path.IsPathFullyQualified(path)||path.StartsWith('\\')||path.StartsWith('/')||!Directory.Exists(path))
+        throw new InvalidDataException("Enter an existing local folder with its drive letter.");
+    return Path.GetFullPath(path);
+}
+app.MapGet("/{**asset}",(HttpRequest req)=>{
+    var path=req.Path=="/"?"/index.html":req.Path.Value!;
+    if(!resources.TryGetValue(path,out var name))return Results.NotFound();
+    var content=Path.GetExtension(path) switch {".css"=>"text/css",".js"=>"text/javascript",".wasm"=>"application/wasm",".svg"=>"image/svg+xml",".woff2"=>"font/woff2",".ico"=>"image/x-icon",_=>"text/html; charset=utf-8"};
+    return Results.Stream(assembly.GetManifestResourceStream(name)!,content);
+});
+await app.StartAsync();
+if(desktop!=null) {
+    Func<string>? connect = api.HostedAvailable && !api.Connected && !File.Exists(Path.Combine(root,"index.json"))
+        ? api.BeginHostedLogin : null;
+    try {await desktop.RunAsync(root,activate,app.Lifetime.ApplicationStopping,connect);}
+    finally {app.Lifetime.StopApplication();}
+}
+await app.WaitForShutdownAsync();
+}
+catch(Exception ex) when(!headless){
+    DesktopSession.ReportStartupError(ex);
+}
+

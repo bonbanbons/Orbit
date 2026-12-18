@@ -1,0 +1,50 @@
+ORBIT   /   osu!standard training tracker for Windows x64
+
+1. Run Orbit-Setup.exe and select Install. Open Orbit from the Start menu.
+   For the portable download, extract the folder and open Orbit.exe. Orbit
+   uses the Microsoft Edge WebView2 Runtime on Windows 10 or 11. The .NET
+   runtime is included. Choose Connect osu! or Use local replays.
+
+2. On first use Orbit checks both osu!lazer and osu!stable on this PC. This can
+   take a while on a big library. It copies chart and replay files to its own
+   data folder. It never edits the game database. Use Settings for a custom
+   install, or Import to add .osr replays together with .osu charts or .osz packs.
+   Choose your player from the profile button if several people use this PC.
+
+3. In Overview, choose a time range and click a skill to compare it to your
+   history. In Replay lab, open a play to inspect the cursor and timing. The
+   reconstruction is an estimate. The result screen in osu! is authoritative.
+
+4. Use Training studio to create a practice pack. Open the saved .osz
+   with the client you use. Play Warmup, Focus and Push. They are unranked.
+   Use Sync data after playing. You can enable automatic local checks in Settings
+   while using Overview or the replay list. Online sync is initiated by you.
+
+5. Click Connect osu! and approve access in your browser on osu.ppy.sh.
+   Leave Orbit open and it will show your account automatically. If your
+   browser doesn't open, use Copy sign-in link to open
+   the temporary link to a browser on this PC. No developer setup is needed
+   for players. Only enter your osu! password on osu.ppy.sh.
+
+6. Sync data loads recent and top scores and tries up to three newly available
+   public replays. For older plays use Beatmaps > Most played > Get my maps,
+   select Get scores and open a play. The public service has limited history.
+   Some replays are missing or have an older chart revision. Import the original
+   chart if needed. Local scores, estimates and history persist between launches.
+
+7. Gain pp searches ranked maps across osu!, including uninstalled songs.
+   Choose your accuracy, scoring and mods. Clear Target stars for all levels.
+   Compare six charts at a time for estimated changes to your weighted best
+   plays or use On this PC for offline estimates. Only osu! can award pp.
+   Under Beatmaps choose Best rated to find community picks by skill.
+   Replay practice highlights mistakes on local maps you already played.
+
+8. Close the window to exit. Uninstall through Windows Settings > Apps.
+   Your data lives in %LOCALAPPDATA%\Orbit\profile. Disconnect removes the
+   login. Clear history also deletes Orbit's library, never your game files.
+   The library is not encrypted. Windows protects account credentials for the
+   current Windows user. Use separate Windows users on shared computers.
+
+This independent app is unaffiliated with osu! and ppy. It has no telemetry.
+Read Field-Guide.md for practice tips, scoring and sources. Keep the included
+third-party license and notice files with any copies you distribute.

@@ -1,0 +1,41 @@
+# Build outputs
+**/bin/
+**/obj/
+**/publish/
+**/artifacts/
+**/dist/
+**/node_modules/
+.vs/
+.idea/
+*.user
+*.suo
+*.exe
+*.dll
+*.pdb
+*.zip
+*.log
+*.tmp
+# Host configuration and private publisher assets
+**/.openai/
+**/.env*
+**/.dev.vars*
+**/.wrangler/
+*.bin
+*.pfx
+*.pem
+*.key
+*.dpapi
+*.dpapi.tmp
+publisher/
+**/appsettings.*.json
+# Player data
+*.osr
+*.osu
+*.osz
+*.db
+*.realm*
+profile/
+index.json
+index.json.bak
+*.sqlite*
+*.bak

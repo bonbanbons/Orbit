@@ -1,0 +1,29 @@
+#gain .pp-options{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+#gain label[for]{color:#c3c6d1;margin-bottom:7px}
+#gain .select,#gain input{width:100%;background:#202228}
+#gain .pp-source{margin-bottom:16px}
+#gain .pp-query{display:grid;grid-template-columns:minmax(155px,1.65fr) minmax(100px,.72fr) minmax(151px,1fr) auto;align-items:end;margin:18px 0 0;padding-top:18px;border-top:1px solid var(--line)}
+#gain .pp-query[hidden]{display:none}
+#gain .pp-query input{font-size:13px;height:41px}
+#gain .pp-next{flex-wrap:wrap}
+#gain .pp-next:not(:empty),#gain .pp-unavailable{margin-top:18px}
+#gain .pp-progress:not(:empty){margin-top:18px;font-size:13px;color:var(--lime);overflow-wrap:anywhere}
+#gain .pp-origin{padding-top:8px}
+#gain .pp-origin span:first-child{color:var(--lilac)}
+#gain .pp-status{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;min-height:60px;padding-block:13px;color:#b7bac7;font-size:13px}
+#gain .pp-line{flex-wrap:wrap}
+#gain .pp-name>.star{flex-shrink:0}
+#gain .pp-map .song strong{font-size:16px}
+#gain .pp-map .song small{font-size:12px}
+#gain .pp-map .cover{width:60px;height:47px}
+#gain .pp-values{display:grid;grid-template-columns:1fr 1fr 1fr;gap:9px;padding:18px 0 17px;margin-top:19px;border-top:1px solid var(--line)}
+#gain .pp-values small{display:block;line-height:1.35;margin-bottom:4px}
+#gain .pp-values b{font:600 clamp(17px,1.53vw,24px)/1.2 Space,Manrope,sans-serif;letter-spacing:-.5px}
+#gain .pp-values>div:last-child{text-align:right}
+#gain .pp-up{color:var(--lime)}
+#gain .pp-map .meta{margin-top:0}
+#gain .pp-map p{font-size:13px;line-height:1.5;min-height:1.5em}
+#gain .pp-explain{margin-top:var(--gap)}
+#gain .pp-explain summary{padding:0}
+@media(max-width:820px){#gain .pp-options,#gain .pp-query{grid-template-columns:1fr 1fr}}
+@media(max-width:480px){#gain .pp-options{gap:12px}#gain .pp-map .cover{width:44px;height:40px}#gain .pp-map .song strong{font-size:14px}#gain .pp-values small{font-size:11px}#gain .pp-map p{min-height:0}}

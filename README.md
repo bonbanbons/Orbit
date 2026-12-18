@@ -1,0 +1,67 @@
+# Orbit
+
+**A Windows desktop tracker for osu!standard on stable and lazer.** Find recurring misses in your replays, discover ranked maps for your next pp goal and build practice maps around your timing and aim.
+
+[Download Orbit for Windows x64](https://github.com/bonbanbons/Orbit/releases/latest/download/Orbit-Setup.exe) · [Portable ZIP](https://github.com/bonbanbons/Orbit/releases/latest/download/Orbit-Windows-x64.zip) · [All releases](https://github.com/bonbanbons/Orbit/releases)
+
+1. Run **Orbit-Setup.exe** and select **Install**. Orbit opens in its own Windows window.
+2. Click **Connect osu!** and approve access on osu.ppy.sh. Orbit returns to your scores automatically. You can also choose **Use local replays** and connect later in Settings.
+3. Open **Gain pp** to search ranked maps for a target accuracy. Choose **Beatmaps → Best rated** for a specific skill, or **Replay practice** to revisit local maps where you missed that pattern.
+
+Windows 10 or 11 x64 and the [Microsoft WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/) are required. The .NET runtime is included. The build is unsigned and Windows may show a publisher warning. There is no telemetry or remote training. Orbit is an independent project unaffiliated with ppy.
+
+See [Getting started](Getting-started.txt) and the [field guide](Field-Guide.md). The guide covers scoring, pp, rankings, complementary practice ideas and linked references.
+
+## Build and run
+
+Use PowerShell on Windows with the .NET 10 SDK. Run `./Build.ps1` to embed the library reader, interface and local calculator, fetch the checksum-pinned NSIS compiler, and build both `publish/Orbit-Setup.exe` and a portable ZIP. A plain `dotnet run` of Tracker does not embed the reader. The installer creates a per-user Start menu shortcut and an optional desktop shortcut.
+
+The WinForms app uses the Microsoft Edge WebView2 Runtime and an internal loopback service at `http://127.0.0.1:39127`. The address must be available. Only external links and osu! consent open the default browser. Pass `--headless` for isolated development tests without the desktop window and its private session header. Set `ORBIT_DATA` to a test folder. The reader executable is extracted into a per-user tools folder with its hash checked against the embedded executable.
+
+### Public distribution
+
+The default build uses the [hosted sign-in service](HostedService/README.md) deployed at https://orbit-osu-connect.kind-owl-1483.chatgpt.site. The publisher registers one OAuth application. Players click **Connect osu!** and approve access on the official osu! website. No developer secret ships with the installer. Check the service's [/health](https://orbit-osu-connect.kind-owl-1483.chatgpt.site/health) for registration status. An independent operator can use a separate origin with `./Build.ps1 -LoginService https://login.example.org`. There is also an [alternative .NET server](LoginService/README.md).
+
+Players never enter client credentials. The browser handles osu! authorization and opens external beatmap links. The Windows app stores the login under the current Windows user and renews it when needed. Use Settings to disconnect.
+
+[Report a problem](https://github.com/bonbanbons/Orbit/issues) without attaching credentials, private account information or raw replays. Developers should review the [osu! API terms](https://osu.ppy.sh/docs/index.html#terms-of-use) before operating a service.
+
+## What is measured
+
+- The library readers use a read-only snapshot of lazer's Realm database and direct stable file reads. Select the game root, not the Songs directory. Stable also uses its configured beatmap directory, scores.db, and cached no-mod star ratings where available. Drive links, junctions and unsupported database revisions can limit discovery. Manual uploads accept .osr, .osu and .osz. The import only reads difficulty files from map packs.
+- Orbit identifies beatmaps by MD5 and merges plays by player, map, timestamp and judgement data, or a matching online score ID. Different revisions require their original chart. Scores can exist without replay files. The in-app selector separates players, but is not an access-control boundary.
+- Official profile and score results are shown when supplied. Local estimates never award pp. The [recent endpoint](https://github.com/ppy/osu-web/blob/59d44e1/app/Models/Solo/Score.php#L253-L270) covers the past day, up to 100 scores. The [top list](https://github.com/ppy/osu-web/blob/59d44e1/app/Models/Traits/UserScoreable.php#L29-L39) covers up to 200 distinct maps. User-selected [map history](https://osu.ppy.sh/docs/index.html#get-a-user-beatmap-scores) provides additional retained scores. Orbit never assumes this list is complete. A manual sync tries at most three new available replays. The replay lab can request individual files and retry unavailable charts. No automatic online crawl runs.
+- An input is a new left or right press under the target within the mod-adjusted timing window. HR, EZ, DT, HT and matching rate variants are handled. Advanced mods with altered input or geometry are excluded. UR and bias use matched real-time offsets. The estimates omit slider tracking after the head, spinners, stacking and exact client note-lock behavior. Near-target misses are suggestive. A missing match is not proof that a player aimed incorrectly.
+- Orbit groups circle sequences into large jumps, tightly timed groups of 5–9 notes, sustained runs of 10 or more, changes in interval and general timing. Slider heads are counted separately. A fast gap is at most 156 ms, with an adjustment for the tempo of generated drills. These are heuristics. On a chart with unusual timing or overlapping objects, inspect the original result as well.
+- Each bar shows the share of considered pattern notes with a matched input inside the 300 window. The focus ranks recurring errors with extra weight for unmatched targets and a small-sample penalty. At least two plays and 24 targets are needed for priority. Otherwise the most frequent category is shown. A low clean rate on a tiny sample can be less urgent than a common issue across many plays.
+- For practice tempo, Orbit uses median map BPM or fast-gap subdivisions on relevant plays. It combines the latest 30 matching samples with the full matching history, giving the recent rate 75% weight. It starts at 85%, 94% or 100% of the baseline according to clean rate. The trainer adapts spacing, AR, OD and CS to play history, and can select a pulse-and-pairs rhythm when the measured gaps support it. The user can override the defaults. Repeat attempts compares the first and last halves of up to 12 matching plays, excluding a middle play for an odd count.
+- **Beatmaps** combines local replay evidence with the [osu! ranked catalog](https://github.com/ppy/osu-web/blob/59d44e1/app/Http/Controllers/BeatmapsetsController.php#L376-L401). **Best rated** preserves osu!’s community rating order. Pick **Any difficulty** to include every star level. Orbit shows one difficulty per set, chosen by proximity to your star rating and tempo. Tags and ratings apply to the set, so a difficulty may vary. **Replay practice** gives priority to recent errors on the chosen skill and skips mastered maps.
+- **Mastery** is a coaching heuristic requiring two passes with at least 98% accuracy and zero misses within the last five attempts under matching mods and rate. Full combo is required when the maximum is known. Custom and assisted plays are excluded. A mastered no-mod chart can prompt HR, HD or DT based on map difficulty and pace.
+- **Gain pp** searches the online ranked catalog, including uninstalled maps. Clear Target stars to search all difficulties. Compare six actual charts at a time and advance through results pages. This ranks the charts evaluated so far by estimated gain. **On this PC** offers an offline comparison. The bundled rosu-pp-js calculator estimates full-combo scores under stable or lazer rules for the chosen accuracy and mods. It replaces a previous best on each difficulty and recalculates the weighted total. Incomplete history, bonus pp and server-side changes can affect actual gains.
+- Training packs use new procedural patterns and an original synthesized Ogg track. They contain three unranked difficulties with a two-bar count-in. The app saves a file for the player to open in their chosen client.
+
+## Privacy and limitations
+
+The local index, one backup, .osu files, .osr files and references to original backgrounds persist in `%LOCALAPPDATA%\Orbit\profile`. They are ordinary user-readable files. Windows DPAPI protects saved OAuth credentials. The game library and local data stay on the PC. Connecting authorizes direct calls to osu! for the requested profile, scores, charts and replays. Hosted login uses the publisher's service for authorization and token refresh. Clear history removes the Orbit library and login. Opening Orbit again can re-scan installed games. To remove all Orbit support files, quit and delete the Orbit application data folder. No account deletion or game changes are needed.
+
+The desktop app uses an internal service on IPv4 loopback and adds a private session header. Never expose this port to a network. Large collections need storage for chart and replay copies. The optional auto-scan checks local timestamps about once per minute when the overview or replay list is open. Use Sync data for online activity and folder changes. Online catalog searches send the selected star range, filters and any search words to osu!. The hosted service only handles authentication.
+
+## Tests
+
+Run from the source root on Windows. These checks use generated inputs and mocked network responses.
+
+```powershell
+dotnet run --project Checks -c Release
+dotnet run --project StableChecks
+dotnet run --project AccountChecks
+node Checks/model.test.cjs
+node Checks/pp.test.cjs
+cd HostedService
+node scripts/check.mjs
+```
+
+Use Node 24 for the JavaScript checks. No npm dependencies are required. The optional integration check `LibraryReader/Verify.ps1` reads installed lazer data. Run it against a quiet library after compiling the reader and supplying its path via `-Reader`.
+
+## Research and credits
+
+The starting reference was [DerTesti/fumen](https://github.com/DerTesti/fumen/tree/0fd0530aa5ba24ff642ff6ba524c583915cfe753), particularly its snapshot reader, pattern analysis, recommendations and account limitations. Orbit implements its own analysis and interface. See [ppy/osu](https://github.com/ppy/osu/blob/master/osu.Game/Scoring/Legacy/LegacyScoreDecoder.cs), [stable database layout](https://github.com/ppy/osu/wiki/Legacy-database-file-structure), [beatmap layout](https://osu.ppy.sh/wiki/en/Client/File_formats/osu_%28file_format%29), [osu!web API](https://osu.ppy.sh/docs/index.html) and [third-party notices](ThirdParty/Notices.md).

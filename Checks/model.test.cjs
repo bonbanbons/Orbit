@@ -1,0 +1,41 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const assert = require('node:assert/strict');
+const source = fs.readFileSync(path.join(__dirname, '../Tracker/Web/model.js'), 'utf8');
+const {assess,targets,priorities,recommend,ratedForSkill} = Function(source+'\nreturn {assess,targets,priorities,recommend,ratedForSkill}')();
+const chart = {hash:'a',stars:3,objects:80,title:'Example',artist:'Test',creator:'Test',ar:7,cs:4,od:6,bpm:160,maxCombo:80,patterns:{Rhythm:32}};
+const maps = {a:chart,b:{...chart,title:'Another',hash:'b'},c:{...chart,hash:'c',stars:8}};
+function score(i,changes={}){
+    return {key:String(i),date:new Date(2026,0,1,i).toISOString(),id:i,hash:'a',mods:[],passed:true,perfect:false,accuracy:98.5,misses:0,combo:80,rate:1, ...changes};
+}
+assert.equal(assess([score(1)],maps).a.mastered,false);
+assert.equal(assess([score(1),score(1)],maps).a.mastered,false);
+assert.equal(assess([score(1),score(2,{mods:['HD']})],maps).a.mastered,false);
+assert.equal(assess([score(1),score(2,{combo:79})],maps).a.mastered,false);
+assert.equal(assess([score(1),score(2,{mods:['RX']})],maps).a.mastered,false);
+assert.equal(assess([score(1),score(2,{custom:true})],maps).a.mastered,false);
+assert.equal(assess([score(1),score(2,{rate:1.5})],maps).a.mastered,false);
+assert.equal(assess([score(1),score(2,{passed:false})],maps).a.mastered,false);
+assert.equal(assess([score(1),score(2,{misses:1})],maps).a.mastered,false);
+const achieved=assess([score(1),score(2)],maps);
+assert.equal(achieved.a.suggestion[0],'HR');
+assert.equal(assess([score(1),score(2)],{a:{...chart,cs:5,bpm:100}}).a.suggestion[0],'DT');
+assert.equal(assess([score(1),score(2)],{a:{...chart,cs:5}}).a.suggestion[0],'HD');
+const analysis={matched:65,bySkill:{Rhythm:{notes:32,clean:17,gap:375,lost:5,offTarget:2},Timing:{notes:48,clean:46,gap:375,lost:0,offTarget:0}}};
+const plays=[score(3,{analysis,accuracy:74}),score(4,{analysis,accuracy:72})];
+assert.equal(priorities(plays).focus.skill,'Rhythm');
+const drill=targets(plays,maps,'Rhythm');
+assert.equal(drill.bpm,136);
+assert.equal(drill.pulse,true);
+assert.deepEqual(recommend(plays,maps,'Rhythm',achieved).picks.map(x=>x.m.hash),['b']);
+assert.equal(recommend(plays,maps,'Rhythm',achieved).repeats.length,0);
+const repeats=recommend(plays,maps,'Rhythm',{}).repeats;
+assert.deepEqual(repeats.map(x=>[x.m.hash,x.errors,x.notes,x.attempts]),[['a',30,64,2]]);
+assert.equal(recommend(plays,maps,'Streams',{}).repeats.length,0);
+const online={setId:111,hash:'m',id:1,mode:0,ranked:true,stars:4.1,bpm:160,rating:9.6,searchTag:'tech/finger control'};
+const selection=[online,{...online,id:2,stars:3.3},{...online,id:3,setId:222,stars:3,rating:9.2,hash:'a'},
+  {...online,setId:333,id:4,searchTag:null},{...online,setId:444,id:5,ranked:false}];
+assert.deepEqual(ratedForSkill(selection,3,160,{},false).map(x=>x.m.id),[2,3]);
+assert.deepEqual(ratedForSkill(selection,3,160,achieved,true).map(x=>x.m.id),[2]);
+assert.deepEqual(ratedForSkill(selection,3,160,{},true).map(x=>x.m.id),[3,2]);
+console.log('PASS mastery thresholds, mod isolation, recommendations and personalized drill settings');
